@@ -513,7 +513,7 @@ public final class MainActivity extends Activity {
             face.setBackground(Ui.gradient(this, 24));
             face.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
             boolean talking = r.talking(m.optString("id"));
-            TextView label = Ui.text(row, n + (talking ? "  · говорит" : ""), 16, talking ? Ui.CYAN : Ui.TEXT);
+            TextView label = Ui.text(row, n + (talking ? " (говорит)" : ""), 16, talking ? Ui.CYAN : Ui.TEXT);
             label.setPadding(dp(14), 0, 0, 0);
             row.setOnClickListener(v -> askFriend(m));
             people.addView(row, Ui.params(this, -1, -2, 10));
@@ -548,7 +548,7 @@ public final class MainActivity extends Activity {
             TextView a = Ui.bold(Ui.text(texts, t.optString("title"), 15, Ui.TEXT));
             a.setSingleLine(true);
             a.setPadding(0, 0, 0, 0);
-            TextView b = Ui.text(texts, t.optString("artist") + " · " + t.optString("by"), 12, Ui.DIM);
+            TextView b = Ui.text(texts, t.optString("artist") + ", добавил " + t.optString("by"), 12, Ui.DIM);
             b.setSingleLine(true);
             b.setPadding(0, 0, 0, 0);
             row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));

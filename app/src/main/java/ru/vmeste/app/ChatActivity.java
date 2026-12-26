@@ -54,7 +54,7 @@ public final class ChatActivity extends Activity {
             @Override public void bindView(View view, Context c, Cursor m) {
                 boolean mine = m.getInt(1) == 1;
                 String mark = mine && conv.startsWith("d:")
-                        ? (m.getInt(5) == ChatStore.DELIVERED ? "  ✓✓" : m.getInt(5) == ChatStore.SENT ? "  ✓" : "  🕓")
+                        ? (m.getInt(5) == ChatStore.DELIVERED ? "  ✓✓" : m.getInt(5) == ChatStore.SENT ? "  ✓" : "  отправляется")
                         : "";
                 String when = new SimpleDateFormat("d MMM HH:mm", new Locale("ru")).format(new Date(m.getLong(4)));
                 String who = mine ? "" : m.getString(2) + "\n";

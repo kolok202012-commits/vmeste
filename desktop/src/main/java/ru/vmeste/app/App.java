@@ -211,7 +211,7 @@ public final class App extends Application {
         center.setMinWidth(0);
 
         friendsBox = new VBox(8);
-        VBox right = new VBox(10, label("Друзья", "h2"), button("Найти по нику", "primary", this::findFriend),
+        VBox right = new VBox(10, label("Друзья", "h2"), button("Найти по нику", "", this::findFriend),
                 scroll(friendsBox));
         right.getStyleClass().add("glass");
         right.setPadding(new Insets(14));
@@ -235,6 +235,11 @@ public final class App extends Application {
         barCover.setFitWidth(56);
         barCover.setFitHeight(56);
         round(barCover, 56, 56);
+        StackPane empty = new StackPane(Look.icon(Look.ROOM, 26));
+        empty.setStyle("-fx-background-color: rgba(255,255,255,0.12); -fx-background-radius: 8;");
+        empty.setMinSize(56, 56);
+        empty.setMaxSize(56, 56);
+        StackPane art = new StackPane(empty, barCover);
         barTitle = label("Ничего не играет", "h2");
         barArtist = label("", "dim");
         VBox names = new VBox(2, barTitle, barArtist);
@@ -280,7 +285,7 @@ public final class App extends Application {
         HBox extra = new HBox(10, mic, label("Громкость", "dim"), volume);
         extra.setAlignment(Pos.CENTER_RIGHT);
 
-        HBox bar = new HBox(16, barCover, names, middle, extra);
+        HBox bar = new HBox(16, art, names, middle, extra);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.getStyleClass().add("glass");
         bar.setPadding(new Insets(10, 16, 10, 12));
@@ -360,7 +365,7 @@ public final class App extends Application {
         for (int i = 0; i < r.members().length(); i++) {
             JSONObject m = r.members().optJSONObject(i);
             boolean talking = r.talking(m.optString("id"));
-            Button b = button(m.optString("name") + (talking ? "  · говорит" : ""), talking ? "primary" : "",
+            Button b = button(m.optString("name") + (talking ? " (говорит)" : ""), talking ? "primary" : "",
                     () -> askFriend(m));
             b.setTooltip(new Tooltip("Добавить в друзья"));
             people.getChildren().add(b);
@@ -456,7 +461,7 @@ public final class App extends Application {
     private HBox trackRow(int number, JSONObject t, Button action) {
         Label n = label(String.valueOf(number), "dim");
         n.setMinWidth(26);
-        String explicit = t.optBoolean("explicit") ? "  🅴" : "";
+        String explicit = t.optBoolean("explicit") ? " (18+)" : "";
         HBox row = row(cover(t.optString("cover"), 44), t.optString("title") + explicit, t.optString("artist"));
         row.getChildren().add(0, n);
         Label album = label(t.has("album") ? t.optString("album") : t.optString("by"), "dim");
@@ -504,7 +509,7 @@ public final class App extends Application {
         for (JSONObject m : store.messages(conv)) {
             boolean mine = m.optBoolean("mine");
             String mark = mine && conv.startsWith("d:")
-                    ? m.optInt("state") == 2 ? "  ✓✓" : m.optInt("state") == 1 ? "  ✓" : "  🕓" : "";
+                    ? m.optInt("state") == 2 ? "  ✓✓" : m.optInt("state") == 1 ? "  ✓" : "  отправляется" : "";
             VBox bubble = new VBox(2);
             if (!mine && conv.startsWith("r:")) bubble.getChildren().add(label(m.optString("name"), "dim"));
             Label text = label(m.optString("text"), "");

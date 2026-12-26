@@ -29,3 +29,5 @@
 .slider .track { -fx-background-color: rgba(255,255,255,0.28); -fx-background-radius: 3; -fx-pref-height: 4; }
 .slider .thumb { -fx-background-color: #2fbf71; -fx-pref-width: 12; -fx-pref-height: 12; }
 .dialog-pane { -fx-background-color: #1c2b28; }
+.button:focused { -fx-border-color: #8ff0c0; -fx-border-width: 2; }
+.text-field:focused, .password-field:focused { -fx-border-color: #8ff0c0; }
