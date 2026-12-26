@@ -4,7 +4,8 @@ import android.app.*;
 import android.content.*;
 import android.database.Cursor;
 import android.os.Bundle;
-import android.text.InputFilter;
+import android.text.*;
+import android.text.style.*;
 import android.view.*;
 import android.widget.*;
 import java.text.SimpleDateFormat;
@@ -15,6 +16,7 @@ public final class ChatActivity extends Activity {
     private String conv, name;
     private ChatStore store;
     private CursorAdapter adapter;
+    private long newest;
 
     static Intent intent(Context c, String conv, String title) {
         return new Intent(c, ChatActivity.class).putExtra("conv", conv).putExtra("title", title);
@@ -26,25 +28,28 @@ public final class ChatActivity extends Activity {
         name = getIntent().getStringExtra("title");
         store = ChatStore.get(this);
 
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout page = Ui.column(this);
         page.setFitsSystemWindows(true);
-        TextView head = new TextView(this);
-        head.setText(name);
-        head.setTextSize(22);
-        head.setPadding(24, 24, 24, 24);
-        page.addView(head);
+        page.setBackgroundColor(Ui.BG);
+        TextView head = Ui.bold(Ui.text(page, name, 22, Ui.TEXT));
+        head.setPadding(Ui.dp(this, 20), Ui.dp(this, 16), Ui.dp(this, 20), Ui.dp(this, 12));
 
         ListView list = new ListView(this);
         list.setStackFromBottom(true);
         list.setTranscriptMode(ListView.TRANSCRIPT_MODE_NORMAL);
         list.setDivider(null);
+        list.setSelector(android.R.color.transparent);
         adapter = new CursorAdapter(this, null, false) {
             @Override public View newView(Context c, Cursor cursor, ViewGroup parent) {
+                LinearLayout row = Ui.column(c);
+                row.setPadding(Ui.dp(c, 12), Ui.dp(c, 4), Ui.dp(c, 12), Ui.dp(c, 4));
                 TextView v = new TextView(c);
                 v.setTextSize(16);
-                v.setPadding(24, 12, 24, 12);
-                return v;
+                v.setTextColor(Ui.TEXT);
+                v.setPadding(Ui.dp(c, 14), Ui.dp(c, 8), Ui.dp(c, 14), Ui.dp(c, 8));
+                v.setMaxWidth(Ui.dp(c, 280));
+                row.addView(v, new LinearLayout.LayoutParams(-2, -2));
+                return row;
             }
 
             @Override public void bindView(View view, Context c, Cursor m) {
@@ -53,28 +58,43 @@ public final class ChatActivity extends Activity {
                         ? (m.getInt(5) == ChatStore.DELIVERED ? "  ✓✓" : m.getInt(5) == ChatStore.SENT ? "  ✓" : "  🕓")
                         : "";
                 String when = new SimpleDateFormat("d MMM HH:mm", new Locale("ru")).format(new Date(m.getLong(4)));
-                TextView v = (TextView) view;
-                v.setText((mine ? "Вы" : m.getString(2)) + "  ·  " + when + mark + "\n" + m.getString(3));
-                v.setGravity(mine ? Gravity.END : Gravity.START);
+                String who = mine ? "" : m.getString(2) + "\n";
+                SpannableString text = new SpannableString(who + m.getString(3) + "\n" + when + mark);
+                text.setSpan(new ForegroundColorSpan(Ui.CYAN), 0, who.length(), 0);
+                int tail = text.length() - when.length() - mark.length();
+                text.setSpan(new ForegroundColorSpan(0xAAFFFFFF), tail, text.length(), 0);
+                text.setSpan(new RelativeSizeSpan(0.7f), tail, text.length(), 0);
+                LinearLayout row = (LinearLayout) view;
+                row.setGravity(mine ? Gravity.END : Gravity.START);
+                TextView v = (TextView) row.getChildAt(0);
+                v.setText(text);
+                v.setBackground(mine ? Ui.gradient(c, 18) : Ui.round(c, 0xFF231D3D, 18));
+                // выезжают только свежие сообщения, а не вся история при прокрутке
+                row.animate().cancel();
+                row.setAlpha(1f);
+                row.setTranslationY(0f);
+                if (m.getLong(4) > newest) {
+                    newest = m.getLong(4);
+                    if (System.currentTimeMillis() - newest < 5000) Ui.appear(row, 0);
+                }
             }
         };
         list.setAdapter(adapter);
-        page.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        page.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
 
         LinearLayout row = new LinearLayout(this);
-        EditText input = new EditText(this);
-        input.setHint("Сообщение");
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 10));
+        EditText input = Ui.input(row, "Сообщение", 1000);
+        input.setSingleLine(false);
         input.setMaxLines(4);
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1000)});
-        row.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button send = new Button(this);
-        send.setText("➤");
-        send.setContentDescription("Отправить");
-        send.setOnClickListener(v -> {
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        input.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(new IconButton(this, IconButton.SEND, true, "Отправить", () -> {
             String text = input.getText().toString().trim();
             if (!text.isEmpty() && send(text)) input.setText("");
-        });
-        row.addView(send);
+        }), new LinearLayout.LayoutParams(Ui.dp(this, 58), Ui.dp(this, 58)));
         page.addView(row);
         setContentView(page);
     }

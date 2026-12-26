@@ -16,7 +16,7 @@
         android:allowBackup="false"
         android:icon="@drawable/ic_note"
         android:label="Вместе"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/App">
 
         <activity
             android:name=".MainActivity"

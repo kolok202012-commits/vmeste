@@ -3,11 +3,11 @@ package ru.vmeste.app;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
-import android.text.InputFilter;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
@@ -20,13 +20,17 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private String screen = "";
 
-    private TextView info, title, time;
+    private TextView info, title, artist, time, total, miniTitle, roomState;
     private SeekBar bar;
-    private Button play;
-    private LinearLayout list;
+    private Vinyl vinyl;
+    private IconButton play, mic, miniPlay;
+    private LinearLayout list, people, mini;
+    private View[] pages;
+    private TextView[] tabs;
+    private int tab;
     private boolean dragging;
-    private String drawnQueue = "";
-    private Button mic;
+    private String drawnQueue = "", drawnPeople = "", coverUri = null;
+    private final Set<String> shown = new HashSet<>();
     private Social social;
 
     private final Runnable clockTick = new Runnable() {
@@ -81,57 +85,97 @@ public final class MainActivity extends Activity {
 
     // ---- экраны ----
 
-    private LinearLayout page() {
-        LinearLayout p = new LinearLayout(this);
-        p.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(20);
-        p.setPadding(pad, pad, pad, pad);
-        p.setFitsSystemWindows(true);
+    /** Фон плюс содержимое поверх него. */
+    private LinearLayout screen() {
+        FrameLayout root = new FrameLayout(this);
+        root.addView(new Aurora(this), new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout content = Ui.column(this);
+        content.setFitsSystemWindows(true);
+        root.addView(content, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
+        return content;
+    }
+
+    private LinearLayout scroller(ViewGroup parent) {
         ScrollView s = new ScrollView(this);
-        s.addView(p);
-        setContentView(s);
-        return p;
+        s.setFillViewport(true);
+        LinearLayout l = Ui.column(this);
+        l.setPadding(dp(20), dp(8), dp(20), dp(24));
+        s.addView(l);
+        parent.addView(s);
+        return l;
     }
 
     private void buildLogin() {
-        LinearLayout p = page();
-        text(p, "Вместе", 32);
-        text(p, "Слушайте Яндекс Музыку с друзьями одновременно. У каждого участника "
-                + "должна быть подписка Яндекс Плюс.", 16);
-        button(p, "Войти через Яндекс",
+        LinearLayout p = scroller(screen());
+        p.setGravity(Gravity.CENTER_VERTICAL);
+        Vinyl v = new Vinyl(this);
+        v.setSpinning(true);
+        p.addView(v);
+        Ui.bold(Ui.text(p, "Вместе", 40, Ui.TEXT)).setGravity(Gravity.CENTER);
+        Ui.text(p, "Слушайте музыку с друзьями одновременно.\nНужна подписка Яндекс Плюс.", 16, Ui.DIM)
+                .setGravity(Gravity.CENTER);
+        Ui.button(p, "Войти через Яндекс", true,
                 () -> startActivityForResult(new Intent(this, LoginActivity.class), 1));
-        button(p, "Вставить токен вручную", () -> {
+        Ui.button(p, "Вставить токен вручную", false, () -> {
             EditText e = new EditText(this);
             e.setSingleLine(true);
             new AlertDialog.Builder(this).setTitle("OAuth-токен").setView(e)
                     .setPositiveButton("Готово", (d, w) -> saveToken(e.getText().toString().trim()))
                     .setNegativeButton("Отмена", null).show();
         });
-        info = text(p, "", 14);
+        info = Ui.text(p, "", 14, Ui.PINK);
+        info.setGravity(Gravity.CENTER);
+        Ui.appearChildren(p);
     }
 
     private void buildLobby() {
-        LinearLayout p = page();
-        text(p, "Вместе", 32);
-        EditText name = input(p, "Ваше имя", 24);
+        LinearLayout p = scroller(screen());
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(0, dp(16), 0, 0);
+        Ui.bold(Ui.text(head, "Вместе  ", 36, Ui.TEXT));
+        head.addView(new Equalizer(this, true), new LinearLayout.LayoutParams(dp(32), dp(26)));
+        p.addView(head);
+
+        LinearLayout me = Ui.card(p);
+        Ui.text(me, "Ваше имя", 13, Ui.DIM);
+        EditText name = Ui.input(me, "Как вас называть", 24);
         name.setText(prefs.getString("name", ""));
-        button(p, "Создать комнату", () -> start(Crypto.newRoomCode(), name, true));
-        EditText code = input(p, "Код комнаты друга", 12);
-        button(p, "Войти в комнату", () -> {
+
+        LinearLayout create = Ui.card(p);
+        Ui.bold(Ui.text(create, "Своя комната", 20, Ui.TEXT));
+        Ui.text(create, "Создайте и позовите друзей", 14, Ui.DIM);
+        Ui.button(create, "Создать комнату", true, () -> start(Crypto.newRoomCode(), name, true));
+
+        LinearLayout join = Ui.card(p);
+        Ui.bold(Ui.text(join, "Есть код?", 20, Ui.TEXT));
+        EditText code = Ui.input(join, "Код комнаты друга", 12);
+        Ui.button(join, "Войти в комнату", false, () -> {
             String c = code.getText().toString().trim().toUpperCase();
-            if (c.length() != 10) toast("В коде 10 символов");
-            else start(c, name, false);
+            if (c.length() != 10) {
+                code.animate().translationX(dp(12)).setDuration(60)
+                        .withEndAction(() -> code.animate().translationX(0).setDuration(300)
+                                .setInterpolator(new android.view.animation.BounceInterpolator()).start()).start();
+                toast("В коде 10 символов");
+            } else start(c, name, false);
         });
-        button(p, "Сообщения", this::showChats);
-        button(p, "Друзья", this::showFriends);
-        button(p, "Уведомления", this::setupNotifications);
-        info = text(p, PlayerService.status, 14);
-        button(p, "Выйти из аккаунта", () -> {
+
+        LinearLayout more = Ui.card(p);
+        Ui.button(more, "Сообщения", false, this::showChats);
+        Ui.button(more, "Друзья", false, this::showFriends);
+        Ui.button(more, "Уведомления", false, this::setupNotifications);
+        info = Ui.text(p, PlayerService.status, 14, Ui.PINK);
+        TextView out = Ui.text(p, "Выйти из аккаунта", 14, Ui.DIM);
+        out.setGravity(Gravity.CENTER);
+        out.setPadding(0, dp(16), 0, dp(16));
+        out.setOnClickListener(v -> {
             prefs.edit().remove("token").apply();
             stopService(new Intent(this, InboxService.class));
             android.webkit.CookieManager.getInstance().removeAllCookies(null);
             render();
         });
+        Ui.appearChildren(p);
     }
 
     private void start(String code, EditText nameField, boolean host) {
@@ -154,19 +198,91 @@ public final class MainActivity extends Activity {
     }
 
     private void buildRoom() {
-        LinearLayout p = page();
+        LinearLayout root = screen();
         Room r = room();
-        button(p, "Код: " + r.code + "  (отправить другу)", () -> startActivity(Intent.createChooser(
+        drawnQueue = "";
+        drawnPeople = "";
+        coverUri = null;
+        shown.clear();
+
+        TextView code = Ui.bold(Ui.text(root, "Код  " + r.code + "   ↗", 15, Ui.TEXT));
+        code.setGravity(Gravity.CENTER);
+        code.setBackground(Ui.ripple(Ui.round(this, 0x26FFFFFF, 30)));
+        code.setPadding(dp(18), dp(10), dp(18), dp(10));
+        LinearLayout.LayoutParams chip = Ui.params(this, -2, -2, 12);
+        chip.gravity = Gravity.CENTER_HORIZONTAL;
+        code.setLayoutParams(chip);
+        code.setOnClickListener(v -> startActivity(Intent.createChooser(
                 new Intent(Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(Intent.EXTRA_TEXT, "Код комнаты в приложении «Вместе»: " + r.code),
                 "Отправить код")));
-        button(p, "Пригласить друзей", this::inviteFriends);
-        button(p, "Участники", this::showMembers);
-        info = text(p, "", 14);
-        button(p, "Чат комнаты", () -> startActivity(ChatActivity.intent(this, "r:" + r.code, "Комната " + r.code)));
-        button(p, "Сообщения", this::showChats);
-        title = text(p, "", 20);
+        Ui.springy(code);
+        roomState = Ui.text(root, "", 13, Ui.DIM);
+        roomState.setGravity(Gravity.CENTER);
+
+        FrameLayout holder = new FrameLayout(this);
+        root.addView(holder, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout player = scroller(holder), queue = scroller(holder), crew = scroller(holder);
+        pages = new View[]{(View) player.getParent(), (View) queue.getParent(), (View) crew.getParent()};
+        buildPlayer(player, r);
+
+        Ui.button(queue, "+ Добавить треки", true, this::chooseSource);
+        Ui.text(queue, "Нажмите, чтобы включить. Удерживайте, чтобы убрать.", 13, Ui.DIM);
+        list = Ui.column(this);
+        queue.addView(list);
+
+        people = Ui.card(crew);
+        Ui.button(crew, "Пригласить друзей", true, this::inviteFriends);
+        Ui.button(crew, "Чат комнаты", false, () -> openRoomChat(r));
+        Ui.button(crew, "Личные сообщения", false, this::showChats);
+        Ui.button(crew, "Выйти из комнаты", false, () -> {
+            stopService(new Intent(this, PlayerService.class));
+            PlayerService.status = "";
+        });
+
+        mini = new LinearLayout(this);
+        mini.setGravity(Gravity.CENTER_VERTICAL);
+        mini.setBackground(Ui.round(this, 0xF0261F42, 20));
+        mini.setPadding(dp(16), dp(6), dp(8), dp(6));
+        miniTitle = Ui.text(mini, "", 14, Ui.TEXT);
+        miniTitle.setSingleLine(true);
+        miniTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        miniPlay = new IconButton(this, IconButton.PLAY, true, "Играть или пауза", this::togglePlay);
+        mini.addView(miniPlay, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        mini.setOnClickListener(v -> showTab(0));
+        LinearLayout.LayoutParams mp = Ui.params(this, -1, -2, 4);
+        mp.leftMargin = mp.rightMargin = dp(12);
+        root.addView(mini, mp);
+
+        LinearLayout nav = new LinearLayout(this);
+        nav.setPadding(dp(12), dp(8), dp(12), dp(10));
+        root.addView(nav);
+        String[] names = {"Плеер", "Очередь", "Комната"};
+        tabs = new TextView[3];
+        for (int i = 0; i < 3; i++) {
+            int n = i;
+            TextView t = Ui.bold(Ui.text(nav, names[i], 14, Ui.DIM));
+            t.setGravity(Gravity.CENTER);
+            t.setLayoutParams(new LinearLayout.LayoutParams(0, dp(44), 1));
+            t.setOnClickListener(v -> showTab(n));
+            tabs[i] = t;
+        }
+        showTab(tab);
+    }
+
+    private void buildPlayer(LinearLayout p, Room r) {
+        vinyl = new Vinyl(this);
+        p.addView(vinyl, Ui.params(this, -1, -2, 4));
+        title = Ui.bold(Ui.text(p, "", 24, Ui.TEXT));
+        title.setGravity(Gravity.CENTER);
+        title.setMaxLines(2);
+        artist = Ui.text(p, "", 16, Ui.DIM);
+        artist.setGravity(Gravity.CENTER);
+
         bar = new SeekBar(this);
+        bar.setProgressTintList(ColorStateList.valueOf(Ui.PINK));
+        bar.setThumbTintList(ColorStateList.valueOf(Ui.TEXT));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(0x55FFFFFF));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int v, boolean user) { }
             @Override public void onStartTrackingTouch(SeekBar s) { dragging = true; }
@@ -175,64 +291,169 @@ public final class MainActivity extends Activity {
                 if (room() != null) room().seek(s.getProgress());
             }
         });
-        p.addView(bar);
-        time = text(p, "", 14);
+        p.addView(bar, Ui.params(this, -1, -2, 14));
+        LinearLayout times = new LinearLayout(this);
+        times.setPadding(dp(14), 0, dp(14), 0);
+        time = Ui.text(times, "0:00", 12, Ui.DIM);
+        time.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        total = Ui.text(times, "0:00", 12, Ui.DIM);
+        p.addView(times);
+
         LinearLayout row = new LinearLayout(this);
-        p.addView(row);
-        button(row, "⏮", () -> { if (room() != null) room().prev(); });
-        play = button(row, "▶", () -> {
-            Room now = room();
-            if (now == null) return;
-            if (now.playing()) now.pause(); else now.play();
-        });
-        button(row, "⏭", () -> { if (room() != null) room().next(); });
-        mic = button(p, "🎤", this::toggleMic);
-        mic.setContentDescription("Микрофон");
-        button(p, "+ Добавить треки", this::chooseSource);
-        text(p, "Очередь (нажмите, чтобы включить; удерживайте, чтобы убрать)", 14);
-        list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        p.addView(list);
-        button(p, "Выйти из комнаты", () -> {
-            stopService(new Intent(this, PlayerService.class));
-            PlayerService.status = "";
-        });
-        drawnQueue = "";
+        row.setGravity(Gravity.CENTER);
+        p.addView(row, Ui.params(this, -1, -2, 8));
+        round(row, new IconButton(this, IconButton.PREV, false, "Назад",
+                () -> { if (room() != null) room().prev(); }), 68);
+        play = new IconButton(this, IconButton.PLAY, true, "Играть или пауза", this::togglePlay);
+        round(row, play, 96);
+        round(row, new IconButton(this, IconButton.NEXT, false, "Дальше",
+                () -> { if (room() != null) room().next(); }), 68);
+
+        LinearLayout extra = new LinearLayout(this);
+        extra.setGravity(Gravity.CENTER);
+        p.addView(extra, Ui.params(this, -1, -2, 6));
+        round(extra, new IconButton(this, IconButton.CHAT, false, "Чат комнаты", () -> openRoomChat(r)), 64);
+        mic = new IconButton(this, IconButton.MIC, false, "Микрофон", this::toggleMic);
+        round(extra, mic, 72);
+        round(extra, new IconButton(this, IconButton.PLUS, false, "Добавить треки", this::chooseSource), 64);
+        Ui.appearChildren(p);
+    }
+
+    private void round(LinearLayout row, View v, int size) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(size), dp(size));
+        p.leftMargin = p.rightMargin = dp(10);
+        row.addView(v, p);
+    }
+
+    private void openRoomChat(Room r) {
+        startActivity(ChatActivity.intent(this, "r:" + r.code, "Комната " + r.code));
+    }
+
+    private void togglePlay() {
+        Room now = room();
+        if (now == null) return;
+        if (now.playing()) now.pause(); else now.play();
+    }
+
+    private void showTab(int n) {
+        int from = tab;
+        tab = n;
+        for (int i = 0; i < 3; i++) {
+            pages[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
+            tabs[i].setTextColor(i == n ? Ui.TEXT : Ui.DIM);
+            tabs[i].setBackground(i == n ? Ui.gradient(this, 22) : null);
+        }
+        pages[n].setAlpha(0f);
+        pages[n].setTranslationX(n == from ? 0 : dp(n > from ? 60 : -60));
+        pages[n].animate().alpha(1f).translationX(0).setDuration(260).start();
+        mini.setVisibility(n == 0 ? View.GONE : View.VISIBLE);
     }
 
     private void updateRoom() {
         Room r = room();
-        StringBuilder who = new StringBuilder();
-        for (int i = 0; i < r.members().length(); i++) {
-            JSONObject m = r.members().optJSONObject(i);
-            who.append(i > 0 ? ", " : "").append(m.optString("name"));
-            if (r.talking(m.optString("id"))) who.append(" 🎤");
-        }
-        mic.setText(PlayerService.self.wantsMic() ? "🎤 ●" : "🎤");
         String state = !r.connected() ? "Нет связи, переподключаемся…"
                 : !r.hostOnline() ? "Ждём создателя комнаты… Проверьте код."
-                : "В комнате: " + who;
-        info.setText(PlayerService.status.isEmpty() ? state : state + "\n" + PlayerService.status);
-        JSONObject cur = r.current();
-        title.setText(cur == null ? "Добавьте первый трек"
-                : cur.optString("title") + "\n" + cur.optString("artist"));
-        play.setText(r.playing() ? "⏸" : "▶");
-        progress();
+                : "Участников: " + r.members().length();
+        roomState.setText(PlayerService.status.isEmpty() ? state : state + "\n" + PlayerService.status);
+        updatePeople(r);
 
-        String key = r.queue().toString() + r.index();
+        JSONObject cur = r.current();
+        String name = cur == null ? "Добавьте первый трек" : cur.optString("title");
+        if (!name.contentEquals(title.getText())) {
+            title.setText(name);
+            artist.setText(cur == null ? "Нажмите «плюс» внизу" : cur.optString("artist"));
+            Ui.appear(title, 0);
+            Ui.appear(artist, 1);
+        }
+        miniTitle.setText(cur == null ? "Очередь пуста" : name + " — " + cur.optString("artist"));
+        String uri = cur == null ? "" : cur.optString("cover");
+        if (!uri.equals(coverUri)) {
+            coverUri = uri;
+            Vinyl target = vinyl;
+            Covers.load(uri, 400, b -> {
+                if (uri.equals(coverUri)) target.setCover(b);
+            });
+        }
+        vinyl.setSpinning(r.playing());
+        int icon = r.playing() ? IconButton.PAUSE : IconButton.PLAY;
+        play.setIcon(icon);
+        miniPlay.setIcon(icon);
+        mic.setActive(PlayerService.self.wantsMic());
+        progress();
+        updateQueue(r);
+    }
+
+    private void updatePeople(Room r) {
+        StringBuilder key = new StringBuilder(r.members().toString());
+        for (int i = 0; i < r.members().length(); i++) {
+            key.append(r.talking(r.members().optJSONObject(i).optString("id")));
+        }
+        if (key.toString().equals(drawnPeople)) return;
+        drawnPeople = key.toString();
+        people.removeAllViews();
+        Ui.bold(Ui.text(people, "Кто здесь", 18, Ui.TEXT));
+        for (int i = 0; i < r.members().length(); i++) {
+            JSONObject m = r.members().optJSONObject(i);
+            String n = m.optString("name");
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView face = Ui.bold(Ui.text(row, n.isEmpty() ? "?" : n.substring(0, 1).toUpperCase(), 18, Ui.TEXT));
+            face.setGravity(Gravity.CENTER);
+            face.setBackground(Ui.gradient(this, 24));
+            face.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+            boolean talking = r.talking(m.optString("id"));
+            TextView label = Ui.text(row, n + (talking ? "  · говорит" : ""), 16, talking ? Ui.CYAN : Ui.TEXT);
+            label.setPadding(dp(14), 0, 0, 0);
+            row.setOnClickListener(v -> askFriend(m));
+            people.addView(row, Ui.params(this, -1, -2, 10));
+        }
+        Ui.text(people, "Нажмите на человека, чтобы добавить в друзья", 12, Ui.DIM);
+    }
+
+    private void updateQueue(Room r) {
+        String key = r.queue().toString() + r.index() + r.playing();
         if (key.equals(drawnQueue)) return;
         drawnQueue = key;
         list.removeAllViews();
+        int fresh = 0;
         for (int i = 0; i < r.queue().length(); i++) {
             JSONObject t = r.queue().optJSONObject(i);
             String qid = t.optString("qid");
-            TextView v = text(list, (i == r.index() ? "▶ " : "") + t.optString("title") + " — "
-                    + t.optString("artist") + "\nдобавил(а): " + t.optString("by"), 15);
-            v.setOnClickListener(x -> { if (room() != null) room().jump(qid); });
-            v.setOnLongClickListener(x -> {
-                if (room() != null) room().remove(qid);
+            boolean now = i == r.index();
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(10), dp(14), dp(10));
+            row.setBackground(Ui.ripple(Ui.round(this, now ? 0x558B5CF6 : Ui.CARD, 18)));
+
+            ImageView art = new ImageView(this);
+            art.setBackground(Ui.gradient(this, 12));
+            art.setClipToOutline(true);
+            art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            row.addView(art, new LinearLayout.LayoutParams(dp(52), dp(52)));
+            Covers.load(t.optString("cover"), 100, art::setImageBitmap);
+
+            LinearLayout texts = Ui.column(this);
+            texts.setPadding(dp(12), 0, dp(8), 0);
+            TextView a = Ui.bold(Ui.text(texts, t.optString("title"), 15, Ui.TEXT));
+            a.setSingleLine(true);
+            a.setPadding(0, 0, 0, 0);
+            TextView b = Ui.text(texts, t.optString("artist") + " · " + t.optString("by"), 12, Ui.DIM);
+            b.setSingleLine(true);
+            b.setPadding(0, 0, 0, 0);
+            row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+            if (now) row.addView(new Equalizer(this, r.playing()), new LinearLayout.LayoutParams(dp(24), dp(20)));
+
+            row.setOnClickListener(x -> { if (room() != null) room().jump(qid); });
+            row.setOnLongClickListener(x -> {
+                if (room() == null) return true;
+                row.animate().translationX(row.getWidth()).alpha(0).setDuration(220)
+                        .withEndAction(() -> { if (room() != null) room().remove(qid); }).start();
                 return true;
             });
+            Ui.springy(row);
+            list.addView(row, Ui.params(this, -1, -2, 8));
+            // анимируем только новые треки
+            if (shown.add(qid)) Ui.appear(row, fresh++);
         }
     }
 
@@ -546,10 +767,11 @@ public final class MainActivity extends Activity {
         if (r == null || !"room".equals(screen)) return;
         JSONObject cur = r.current();
         long dur = cur == null ? 0 : cur.optLong("dur");
-        long pos = Math.min(r.position(), dur);
+        long pos = Math.max(0, Math.min(r.position(), dur));
         bar.setMax((int) dur);
         if (!dragging) bar.setProgress((int) pos);
-        time.setText(mmss(pos) + " / " + mmss(dur));
+        time.setText(mmss(pos));
+        total.setText(mmss(dur));
     }
 
     // ---- выбор треков ----
@@ -659,33 +881,6 @@ public final class MainActivity extends Activity {
                 });
             }
         });
-    }
-
-    private TextView text(ViewGroup parent, String s, int size) {
-        TextView v = new TextView(this);
-        v.setText(s);
-        v.setTextSize(size);
-        v.setPadding(0, dp(8), 0, dp(8));
-        parent.addView(v);
-        return v;
-    }
-
-    private Button button(ViewGroup parent, String s, Runnable click) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setOnClickListener(v -> click.run());
-        parent.addView(b);
-        return b;
-    }
-
-    private EditText input(ViewGroup parent, String hint, int max) {
-        EditText e = new EditText(this);
-        e.setHint(hint);
-        e.setSingleLine(true);
-        e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
-        parent.addView(e);
-        return e;
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
