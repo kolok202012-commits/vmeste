@@ -36,6 +36,11 @@ public final class Cloud {
         this.refresh = refresh;
     }
 
+    /** Для новых аккаунтов ник не короче 5 знаков; старые короткие продолжают работать. */
+    static boolean validNewName(String username) {
+        return validName(username) && username.length() >= 5;
+    }
+
     static boolean validName(String username) {
         return username.matches("[a-z0-9_]{3,20}");
     }

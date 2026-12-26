@@ -153,8 +153,8 @@ public final class MainActivity extends Activity {
         String nick = nickField.getText().toString().trim().toLowerCase(Locale.ROOT);
         if (nick.startsWith("@")) nick = nick.substring(1);
         String name = nameField.getText().toString().trim(), pass = passField.getText().toString();
-        if (!Cloud.validName(nick)) {
-            info.setText("Ник: от 3 до 20 знаков, только латиница, цифры и _");
+        if (create ? !Cloud.validNewName(nick) : !Cloud.validName(nick)) {
+            info.setText("Ник: от 5 до 20 знаков, латиница, цифры и _");
         } else if (pass.length() < 8) {
             info.setText("Пароль: не меньше 8 символов");
         } else if (!busy) {

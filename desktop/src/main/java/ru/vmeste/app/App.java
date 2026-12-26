@@ -162,8 +162,8 @@ public final class App extends Application {
         for (Button b : new Button[]{create, login}) {
             b.setOnAction(e -> {
                 String user = nick.getText().trim().toLowerCase(Locale.ROOT).replace("@", "");
-                if (!Cloud.validName(user)) {
-                    info.setText("Ник: от 3 до 20 знаков, латиница, цифры и _");
+                if (b == create ? !Cloud.validNewName(user) : !Cloud.validName(user)) {
+                    info.setText("Ник: от 5 до 20 знаков, латиница, цифры и _");
                 } else if (pass.getText().length() < 8) {
                     info.setText("Пароль: не меньше 8 символов");
                 } else {
