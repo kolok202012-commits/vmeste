@@ -1,0 +1,399 @@
+package ru.vmeste.app;
+
+import java.util.*;
+import java.util.concurrent.Executor;
+import org.json.*;
+
+/**
+ * Комната. Создатель хранит состояние и применяет команды, остальные шлют ему команды
+ * и повторяют полученное состояние. Все методы вызываются в одном потоке (exec).
+ */
+public final class Room implements Mqtt.Listener {
+    public interface Listener {
+        void onRoomChanged();
+        default void onChat(JSONArray messages) { }
+        default JSONArray history() { return new JSONArray(); }
+    }
+
+    static final long LEAD_TRACK = 2500, LEAD_SHORT = 500;
+    static final int MAX_QUEUE = 200, HISTORY_BATCH = 100;
+
+    public final boolean host;
+    public final String code, name;
+    public final String myId;
+    private final String myPub;
+    private final Executor exec;
+    private final Crypto crypto;
+    private final Mqtt mqtt;
+    private final Clock clock;
+    private final Listener listener;
+    private final Map<String, JSONObject> people = new LinkedHashMap<>();
+    private final Map<String, Long> seen = new HashMap<>();
+
+    private JSONArray queue = new JSONArray();
+    private int index = -1;
+    private boolean playing;
+    private long pos, at;
+    private String sid = UUID.randomUUID().toString().substring(0, 8);
+    private long seq, lastPublish, lastHello, lastFromHost;
+    private JSONArray members = new JSONArray();
+    private final Set<String> talking = new LinkedHashSet<>();
+    private boolean connected, closed;
+
+    public Room(boolean host, String code, String name, String myId, String myPub, Crypto crypto, Mqtt mqtt,
+                Clock clock, Executor exec, Listener listener) {
+        this.host = host;
+        this.code = code;
+        this.name = name;
+        this.myId = myId;
+        this.myPub = myPub;
+        this.crypto = crypto;
+        this.mqtt = mqtt;
+        this.clock = clock;
+        this.exec = exec;
+        this.listener = listener;
+        if (host) refreshMembers();
+        else sid = "";
+    }
+
+    public void start() { mqtt.start(crypto.topic + (host ? "/cmd" : "/state"), this); }
+
+    public void close() {
+        if (!host && connected) command(msg("bye"));
+        closed = true;
+        mqtt.close();
+    }
+
+    // ---- чтение состояния ----
+
+    public boolean connected() { return connected; }
+    public boolean hostOnline() { return host || clock.now() - lastFromHost < 15000; }
+    public JSONArray queue() { return queue; }
+    public JSONArray members() { return members; }
+    public int index() { return index; }
+    public boolean playing() { return playing; }
+    public long at() { return at; }
+    public long pausedPos() { return pos; }
+    public JSONObject current() { return index >= 0 ? queue.optJSONObject(index) : null; }
+
+    /** Где сейчас должен быть трек, мс. */
+    public long position() { return position(clock.now()); }
+
+    public long position(long now) {
+        return playing ? pos + Math.max(0, now - at) : pos;
+    }
+
+    public boolean talking(String id) { return talking.contains(id); }
+
+    private String currentId() {
+        JSONObject c = current();
+        return c == null ? "" : c.optString("qid");
+    }
+
+    // ---- действия пользователя ----
+
+    public void play() { command(msg("play")); }
+    public void pause() { command(msg("pause")); }
+    public void next() { command(msg("next", "qid", currentId())); }
+    public void prev() { command(msg("prev", "qid", currentId())); }
+    public void seek(long to) { command(msg("seek", "qid", currentId(), "pos", to)); }
+    public void jump(String qid) { command(msg("jump", "qid", qid)); }
+    public void remove(String qid) { command(msg("remove", "qid", qid)); }
+    public void add(JSONArray tracks) { command(msg("add", "tracks", tracks)); }
+
+    public void say(String text) {
+        command(msg("chat", "text", text, "id", UUID.randomUUID().toString()));
+    }
+    public void mic(boolean on) { command(msg("mic", "on", on)); }
+
+    private JSONObject msg(String type, Object... kv) {
+        try {
+            JSONObject o = new JSONObject().put("type", type).put("from", myId).put("name", name).put("pub", myPub);
+            for (int i = 0; i < kv.length; i += 2) o.put((String) kv[i], kv[i + 1]);
+            return o;
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void command(JSONObject c) {
+        if (host) apply(c);
+        else publish("/cmd", c);
+    }
+
+    private void publish(String suffix, JSONObject o) {
+        try {
+            mqtt.publish(crypto.topic + suffix, crypto.seal(o.toString()));
+        } catch (Exception ignored) { }
+    }
+
+    // ---- сторона создателя ----
+
+    private void apply(JSONObject c) {
+        try {
+            String type = c.getString("type"), qid = c.optString("qid");
+            long now = clock.now();
+            switch (type) {
+                case "hello":
+                    String from = c.getString("from");
+                    boolean isNew = !people.containsKey(from);
+                    if (from.equals(myId) || (isNew && people.size() >= 20)) return;
+                    people.put(from, person(from, c.optString("name", "Гость"), c.optString("pub")));
+                    seen.put(from, now);
+                    refreshMembers();
+                    if (isNew) {
+                        changed();
+                        sendHistory();
+                    }
+                    return;
+                case "bye":
+                    drop(c.optString("from"));
+                    refreshMembers();
+                    break;
+                case "chat": {
+                    String text = c.optString("text").trim();
+                    if (text.isEmpty()) return;
+                    if (text.length() > 1000) text = text.substring(0, 1000);
+                    JSONArray one = new JSONArray().put(new JSONObject().put("id", c.getString("id"))
+                            .put("from", c.optString("from")).put("name", c.optString("name"))
+                            .put("text", text).put("t", now));
+                    publish("/state", new JSONObject().put("messages", one));
+                    listener.onChat(one);
+                    return;
+                }
+                case "mic": {
+                    String who = c.optString("from");
+                    if (c.optBoolean("on")) {
+                        if ((!who.equals(myId) && !people.containsKey(who)) || !talking.add(who)) return;
+                    } else if (!talking.remove(who)) {
+                        return;
+                    }
+                    break;
+                }
+                case "play":
+                    if (playing || index < 0) return;
+                    if (pos >= current().optLong("dur") - 500) pos = 0;
+                    playing = true;
+                    at = now + LEAD_SHORT;
+                    break;
+                case "pause":
+                    if (!playing) return;
+                    pos = position();
+                    playing = false;
+                    break;
+                case "seek":
+                    if (index < 0 || !qid.equals(currentId())) return;
+                    pos = Math.max(0, Math.min(c.getLong("pos"), current().optLong("dur")));
+                    at = now + LEAD_SHORT;
+                    break;
+                case "next":
+                    // qid защищает от двойного пропуска, если двое нажали одновременно
+                    if (index < 0 || !qid.equals(currentId())) return;
+                    if (index + 1 < queue.length()) {
+                        switchTo(index + 1);
+                    } else {
+                        pos = current().optLong("dur");
+                        playing = false;
+                    }
+                    break;
+                case "prev":
+                    if (index < 0 || !qid.equals(currentId())) return;
+                    if (position() > 3000 || index == 0) switchTo(index);
+                    else switchTo(index - 1);
+                    break;
+                case "jump": {
+                    int i = find(qid);
+                    if (i < 0) return;
+                    switchTo(i);
+                    break;
+                }
+                case "remove": {
+                    int i = find(qid);
+                    if (i < 0) return;
+                    queue.remove(i);
+                    if (i < index) {
+                        index--;
+                    } else if (i == index) {
+                        if (index < queue.length()) {
+                            boolean was = playing;
+                            switchTo(index);
+                            playing = was;
+                        } else {
+                            index = queue.length() - 1;
+                            pos = index < 0 ? 0 : current().optLong("dur");
+                            playing = false;
+                        }
+                    }
+                    break;
+                }
+                case "add": {
+                    JSONArray tracks = c.getJSONArray("tracks");
+                    boolean idle = index < 0 || (!playing && index == queue.length() - 1
+                            && pos >= current().optLong("dur") - 500);
+                    // освобождаем место за счёт уже прослушанного
+                    while (queue.length() + tracks.length() > MAX_QUEUE && index > 0) {
+                        queue.remove(0);
+                        index--;
+                    }
+                    int first = queue.length();
+                    for (int i = 0; i < tracks.length() && queue.length() < MAX_QUEUE; i++) {
+                        JSONObject t = tracks.getJSONObject(i);
+                        queue.put(new JSONObject()
+                                .put("qid", UUID.randomUUID().toString().substring(0, 8))
+                                .put("id", t.getString("id"))
+                                .put("title", t.optString("title"))
+                                .put("artist", t.optString("artist"))
+                                .put("dur", t.optLong("dur"))
+                                .put("cover", t.optString("cover"))
+                                .put("by", c.optString("name")));
+                    }
+                    if (idle && queue.length() > first) switchTo(first);
+                    break;
+                }
+                default:
+                    return;
+            }
+            changed();
+        } catch (JSONException ignored) { }
+    }
+
+    private void switchTo(int i) {
+        index = i;
+        pos = 0;
+        playing = true;
+        at = clock.now() + LEAD_TRACK;
+    }
+
+    /** Новому участнику отдаём всю переписку комнаты порциями. */
+    private void sendHistory() throws JSONException {
+        JSONArray all = listener.history(), part = new JSONArray();
+        for (int i = 0; i < all.length(); i++) {
+            part.put(all.getJSONObject(i));
+            if (part.length() == HISTORY_BATCH || i == all.length() - 1) {
+                publish("/state", new JSONObject().put("messages", part));
+                part = new JSONArray();
+            }
+        }
+    }
+
+    private int find(String qid) {
+        for (int i = 0; i < queue.length(); i++)
+            if (qid.equals(queue.optJSONObject(i).optString("qid"))) return i;
+        return -1;
+    }
+
+    private void refreshMembers() {
+        JSONArray m = new JSONArray().put(person(myId, name, myPub));
+        for (JSONObject p : people.values()) m.put(p);
+        members = m;
+    }
+
+    private static JSONObject person(String id, String name, String pub) {
+        try {
+            return new JSONObject().put("id", id).put("name", name).put("pub", pub);
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void drop(String id) {
+        people.remove(id);
+        talking.remove(id);
+    }
+
+    private JSONArray talkingList() {
+        JSONArray a = new JSONArray();
+        for (String id : talking) a.put(id);
+        return a;
+    }
+
+    private void changed() {
+        seq++;
+        broadcast();
+        listener.onRoomChanged();
+    }
+
+    private void broadcast() {
+        lastPublish = clock.now();
+        try {
+            publish("/state", new JSONObject().put("sid", sid).put("seq", seq)
+                    .put("queue", queue).put("index", index).put("playing", playing)
+                    .put("pos", pos).put("at", at).put("members", members)
+                    .put("talking", talkingList()));
+        } catch (JSONException ignored) { }
+    }
+
+    // ---- общее ----
+
+    /** Вызывать несколько раз в секунду. */
+    public void tick() {
+        long now = clock.now();
+        if (host) {
+            if (playing && current() != null && current().optLong("dur") > 0
+                    && position() >= current().optLong("dur")) {
+                apply(msg("next", "qid", currentId()));
+            }
+            boolean left = false;
+            for (String id : new ArrayList<>(people.keySet())) {
+                Long last = seen.get(id);
+                if (last == null || now - last > 25000) {
+                    drop(id);
+                    left = true;
+                }
+            }
+            if (left) {
+                refreshMembers();
+                changed();
+            } else if (now - lastPublish > 4000) {
+                broadcast();
+            }
+        } else if (connected && now - lastHello > (lastFromHost == 0 ? 2000 : 8000)) {
+            lastHello = now;
+            publish("/cmd", msg("hello"));
+        }
+    }
+
+    @Override public void onMessage(String topic, byte[] payload) {
+        exec.execute(() -> {
+            if (closed) return;
+            try {
+                JSONObject o = new JSONObject(crypto.open(payload));
+                if (host) {
+                    apply(o);
+                    return;
+                }
+                JSONArray messages = o.optJSONArray("messages");
+                if (messages != null) {
+                    listener.onChat(messages);
+                    return;
+                }
+                if (o.getString("sid").equals(sid) && o.getLong("seq") < seq) return;
+                sid = o.getString("sid");
+                seq = o.getLong("seq");
+                queue = o.getJSONArray("queue");
+                index = o.getInt("index");
+                playing = o.getBoolean("playing");
+                pos = o.getLong("pos");
+                at = o.getLong("at");
+                members = o.getJSONArray("members");
+                talking.clear();
+                JSONArray who = o.getJSONArray("talking");
+                for (int i = 0; i < who.length(); i++) talking.add(who.optString(i));
+                lastFromHost = clock.now();
+                listener.onRoomChanged();
+            } catch (Exception ignored) {
+                // чужое или повреждённое сообщение
+            }
+        });
+    }
+
+    @Override public void onConnection(boolean up) {
+        exec.execute(() -> {
+            if (closed) return;
+            connected = up;
+            lastHello = 0;
+            if (up && host) broadcast();
+            listener.onRoomChanged();
+        });
+    }
+}

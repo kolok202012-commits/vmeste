@@ -1,0 +1,17 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "ru.vmeste.app"
+    compileSdk 34
+    defaultConfig {
+        applicationId "ru.vmeste.app"
+        minSdk 26
+        targetSdk 34
+        versionCode 6
+        versionName "4.0"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
