@@ -148,6 +148,7 @@ public final class PlayerService extends Service {
                             return ChatStore.get(PlayerService.this).history("r:" + code);
                         }
                     });
+                    room.myUid = getSharedPreferences("app", MODE_PRIVATE).getString("uid", "");
                     room.start();
                     voice = new Voice(crypto, new Mqtt(BROKER, BROKER_PORT, true), id);
                     audio.requestAudioFocus(focus);

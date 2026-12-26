@@ -8,6 +8,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
@@ -34,6 +35,7 @@ public final class MainActivity extends Activity {
     private String drawnQueue = "", drawnPeople = "", coverUri = null;
     private final Set<String> shown = new HashSet<>();
     private Social social;
+    private boolean busy;
 
     private final Runnable clockTick = new Runnable() {
         @Override public void run() {
@@ -57,7 +59,7 @@ public final class MainActivity extends Activity {
         main.post(clockTick);
         InboxService.listener = this::processPending;
         InboxService.visible++;
-        if (prefs.contains("token")) InboxService.start(this);
+        if (prefs.contains("token") && Account.signedIn(this)) InboxService.start(this);
         processPending();
     }
 
@@ -74,11 +76,13 @@ public final class MainActivity extends Activity {
     }
 
     private void render() {
-        String want = room() != null ? "room" : prefs.contains("token") ? "lobby" : "login";
+        String want = room() != null ? "room" : !prefs.contains("token") ? "login"
+                : Account.signedIn(this) ? "lobby" : "account";
         if (!want.equals(screen)) {
             screen = want;
             if (want.equals("room")) buildRoom();
             else if (want.equals("lobby")) buildLobby();
+            else if (want.equals("account")) buildAccount();
             else buildLogin();
         }
         if (want.equals("room")) updateRoom();
@@ -130,6 +134,63 @@ public final class MainActivity extends Activity {
         Ui.appearChildren(p);
     }
 
+    /** Аккаунт «Вместе»: по нику вас находят друзья, по нику и паролю возвращаются чаты. */
+    private void buildAccount() {
+        LinearLayout p = scroller(screen());
+        p.setGravity(Gravity.CENTER_VERTICAL);
+        Ui.bold(Ui.text(p, "Ваш профиль", 32, Ui.TEXT)).setGravity(Gravity.CENTER);
+        Ui.text(p, "Придумайте ник и пароль. Если уже есть аккаунт, введите их и нажмите «Войти».", 15, Ui.DIM)
+                .setGravity(Gravity.CENTER);
+        LinearLayout card = Ui.card(p);
+        EditText nick = Ui.input(card, "Ник: латиница, цифры, _", 20);
+        EditText name = Ui.input(card, "Имя (для нового аккаунта)", 24);
+        EditText pass = Ui.input(card, "Пароль, от 8 символов", 64);
+        nick.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        Ui.button(card, "Создать аккаунт", true, () -> signIn(true, nick, name, pass));
+        Ui.button(card, "Войти", false, () -> signIn(false, nick, name, pass));
+        Ui.text(card, "Пароль восстановить нельзя: запишите его.", 12, Ui.DIM);
+        info = Ui.text(p, "", 14, Ui.PINK);
+        info.setGravity(Gravity.CENTER);
+        Ui.appearChildren(p);
+    }
+
+    private void signIn(boolean create, EditText nickField, EditText nameField, EditText passField) {
+        String nick = nickField.getText().toString().trim().toLowerCase(Locale.ROOT);
+        if (nick.startsWith("@")) nick = nick.substring(1);
+        String name = nameField.getText().toString().trim(), pass = passField.getText().toString();
+        if (!Cloud.validName(nick)) {
+            info.setText("Ник: от 3 до 20 знаков, только латиница, цифры и _");
+        } else if (pass.length() < 8) {
+            info.setText("Пароль: не меньше 8 символов");
+        } else if (!busy) {
+            busy = true;
+            info.setText(create ? "Создаём аккаунт…" : "Входим и загружаем переписку…");
+            String username = nick;
+            io.execute(() -> {
+                try {
+                    if (create) Account.register(this, username, name, pass);
+                    else Account.login(this, username, pass);
+                    main.post(() -> {
+                        busy = false;
+                        social = null;
+                        io.execute(this::loadIdentity);
+                        InboxService.start(this);
+                        render();
+                    });
+                } catch (Exception e) {
+                    main.post(() -> {
+                        busy = false;
+                        info.setText(e instanceof java.net.UnknownHostException
+                                || e instanceof java.net.SocketTimeoutException
+                                ? "Нет связи с сервером. Проверьте интернет или включите VPN"
+                                : String.valueOf(e.getMessage()));
+                    });
+                }
+            });
+        }
+    }
+
     private void buildLobby() {
         LinearLayout p = scroller(screen());
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
@@ -141,12 +202,13 @@ public final class MainActivity extends Activity {
         h.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         head.addView(new Equalizer(this, true), new LinearLayout.LayoutParams(dp(32), dp(26)));
         p.addView(head);
+        Ui.text(p, "@" + Account.username(this), 15, Ui.CYAN);
 
         LinearLayout hero = Ui.card(p);
         hero.setBackground(Ui.gradient(this, 22));
         Ui.bold(Ui.text(hero, "Слушать вместе", 26, Ui.TEXT));
         Ui.text(hero, "Откройте комнату и позовите друзей", 15, 0xDDFFFFFF);
-        EditText name = Ui.input(hero, "Ваше имя", 24);
+        EditText name = Ui.input(hero, "Имя в комнате", 24);
         name.setText(prefs.getString("name", ""));
         TextView create = Ui.button(hero, "Создать комнату", false,
                 () -> start(Crypto.newRoomCode(), name, true));
@@ -171,14 +233,35 @@ public final class MainActivity extends Activity {
         tile(first, IconButton.CHAT, "Сообщения", this::showChats);
         tile(first, IconButton.PEOPLE, "Друзья", this::showFriends);
         tile(second, IconButton.BELL, "Уведомления", this::setupNotifications);
-        tile(second, IconButton.PREV, "Выйти", () -> {
-            prefs.edit().remove("token").apply();
-            stopService(new Intent(this, InboxService.class));
-            android.webkit.CookieManager.getInstance().removeAllCookies(null);
-            render();
-        });
+        tile(second, IconButton.PREV, "Выйти", this::confirmLogout);
         info = Ui.text(p, PlayerService.status, 14, Ui.PINK);
         Ui.appearChildren(p);
+    }
+
+    private void confirmLogout() {
+        Sheet sheet = new Sheet(this, "Выйти из аккаунта?", false);
+        sheet.message("Чаты и друзья вернутся, когда вы снова войдёте по нику и паролю.");
+        sheet.button("Выйти", true, () -> {
+            stopService(new Intent(this, InboxService.class));
+            io.execute(() -> {
+                try {
+                    Account.backup(this);
+                } catch (Exception e) {
+                    main.post(() -> toast("Нет связи: сначала нужно сохранить переписку"));
+                    return;
+                }
+                Account.logout(this);
+                main.post(() -> {
+                    prefs.edit().remove("token").apply();
+                    android.webkit.CookieManager.getInstance().removeAllCookies(null);
+                    social = null;
+                    io.execute(this::loadIdentity);
+                    render();
+                });
+            });
+        });
+        sheet.button("Отмена", false, () -> { });
+        sheet.show();
     }
 
     private void tile(LinearLayout row, int icon, String label, Runnable click) {
@@ -585,80 +668,90 @@ public final class MainActivity extends Activity {
     }
 
     private JSONArray stored(String key) {
-        try {
-            return new JSONArray(prefs.getString(key, "[]"));
-        } catch (JSONException e) {
-            return new JSONArray();
+        return Friends.list(prefs, key);
+    }
+
+    private void remember(String key, JSONObject person) {
+        Friends.remember(prefs, key, Friends.of(person));
+        if (InboxService.self != null) {
+            InboxService.self.flush();
+            InboxService.self.fetch();
         }
     }
 
-    private static int indexOf(JSONArray list, String pub) {
-        for (int i = 0; i < list.length(); i++) {
-            if (pub.equals(list.optJSONObject(i).optString("pub"))) return i;
+    private void send(JSONObject to, String type, String code, Runnable ok) {
+        if (to.optString("uid").isEmpty()) {
+            toast("Добавьте этого друга заново по нику");
+            return;
         }
-        return -1;
-    }
-
-    private void remember(String key, String name, String pub, String push) {
-        JSONArray list = stored(key);
-        int i = indexOf(list, pub);
-        if (i >= 0) list.remove(i);
-        try {
-            list.put(new JSONObject().put("name", name).put("pub", pub).put("push", push));
-        } catch (JSONException ignored) { }
-        prefs.edit().putString(key, list.toString()).apply();
-    }
-
-    private boolean send(String toPub, String type, String code) {
+        if (InboxService.self == null) {
+            toast("Секунду, подключаемся…");
+            return;
+        }
         try {
             JSONObject m = new JSONObject().put("type", type).put("code", code)
-                    .put("name", prefs.getString("name", "Гость")).put("push", pushTopic());
-            if (InboxService.self == null || !InboxService.self.send(toPub, m)) {
-                toast("Нет связи, попробуйте через несколько секунд");
-                return false;
-            }
-            return true;
-        } catch (Exception e) {
-            toast("Не отправилось: " + e.getMessage());
-            return false;
+                    .put("name", prefs.getString("name", "Гость")).put("username", Account.username(this))
+                    .put("push", pushTopic());
+            InboxService.self.send(to, m, ok, () -> toast("Не отправилось, проверьте связь"));
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
         }
     }
 
     private void askFriend(JSONObject person) {
         String pub = person.optString("pub"), name = person.optString("name");
         if (social == null || pub.isEmpty() || pub.equals(social.pub)) return;
-        if (indexOf(stored("friends"), pub) >= 0) {
+        if (Friends.indexOf(stored("friends"), pub) >= 0) {
             toast(name + " уже у вас в друзьях");
             return;
         }
+        String nick = person.optString("username");
         Sheet sheet = new Sheet(this, name, false);
-        sheet.message("Отправить заявку в друзья?");
-        sheet.button("Добавить в друзья", true, () -> {
-            if (send(pub, "friend", "")) {
-                remember("asked", name, pub, "");
-                toast("Заявка отправлена");
-            }
-        });
+        sheet.message((nick.isEmpty() ? "" : "@" + nick + "\n") + "Отправить заявку в друзья?");
+        sheet.button("Добавить в друзья", true, () -> send(person, "friend", "", () -> {
+            remember("asked", person);
+            toast("Заявка отправлена");
+        }));
         sheet.button("Отмена", false, () -> { });
+        sheet.show();
+    }
+
+    private void findFriend() {
+        Sheet sheet = new Sheet(this, "Найти по нику", false);
+        EditText nick = sheet.input("Ник друга", 21);
+        nick.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        sheet.button("Найти", true, () -> {
+            String q = nick.getText().toString().trim().toLowerCase(Locale.ROOT).replace("@", "");
+            io.execute(() -> {
+                try {
+                    JSONObject found = Account.cloud(this).find(q);
+                    main.post(() -> {
+                        if (found == null) toast("Такого ника нет");
+                        else if (!isFinishing()) askFriend(found);
+                    });
+                } catch (Exception e) {
+                    main.post(() -> toast("Не получилось найти, проверьте связь"));
+                }
+            });
+        });
         sheet.show();
     }
 
     private void received(JSONObject m) {
         String type = m.optString("type"), pub = m.optString("pub"), name = m.optString("name");
         long age = System.currentTimeMillis() - m.optLong("t");
-        boolean friend = indexOf(stored("friends"), pub) >= 0;
+        boolean friend = Friends.indexOf(stored("friends"), pub) >= 0;
         if (type.equals("friend")) {
             Sheet sheet = new Sheet(this, name, false);
-            sheet.message("Хочет добавить вас в друзья");
+            sheet.message("@" + m.optString("username") + "\nХочет добавить вас в друзья");
             sheet.button("Принять", true, () -> {
-                remember("friends", name, pub, m.optString("push"));
-                send(pub, "accept", "");
+                remember("friends", m);
+                send(m, "accept", "", () -> toast(name + " теперь у вас в друзьях"));
             });
             sheet.button("Отклонить", false, () -> { });
             sheet.show();
-        } else if (type.equals("accept") && indexOf(stored("asked"), pub) >= 0) {
-            remember("friends", name, pub, m.optString("push"));
-            toast(name + " теперь у вас в друзьях");
+        } else if (type.equals("accept") && Friends.indexOf(stored("asked"), pub) >= 0) {
+            toast(name + " теперь у вас в друзьях"); // в список уже добавил InboxService
         } else if (type.equals("invite") && friend && age < 3 * 60 * 60 * 1000L) {
             Sheet sheet = new Sheet(this, name, false);
             sheet.message("Приглашает слушать вместе");
@@ -690,7 +783,7 @@ public final class MainActivity extends Activity {
         JSONArray friends = stored("friends");
         if (r == null) return;
         if (friends.length() == 0) {
-            toast("Друзей пока нет: добавьте их из списка участников");
+            toast("Друзей пока нет: найдите их по нику в разделе «Друзья»");
             return;
         }
         Sheet sheet = new Sheet(this, "Кого пригласить", false);
@@ -698,10 +791,10 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < friends.length(); i++) {
             JSONObject f = friends.optJSONObject(i);
             sheet.item(list, 0, f.optString("name"), f.optString("name"), "Отправить приглашение", () -> {
-                if (send(f.optString("pub"), "invite", r.code)) {
+                send(f, "invite", r.code, () -> {
                     toast("Приглашение отправлено");
                     push(f.optString("push"));
-                }
+                });
             });
         }
         sheet.show();
@@ -765,17 +858,20 @@ public final class MainActivity extends Activity {
     private void showFriends() {
         JSONArray friends = stored("friends");
         Sheet sheet = new Sheet(this, "Друзья", false);
-        if (friends.length() == 0) sheet.message("Пока никого. Добавьте друзей из комнаты.");
+        sheet.message("Ваш ник: @" + Account.username(this));
+        sheet.button("Найти по нику", true, this::findFriend);
         LinearLayout list = sheet.list();
         for (int i = 0; i < friends.length(); i++) {
             JSONObject f = friends.optJSONObject(i);
             int n = i;
-            sheet.item(list, 0, f.optString("name"), f.optString("name"), "Написать или удалить", () -> {
+            sheet.item(list, 0, f.optString("name"), f.optString("name"),
+                    f.optString("username").isEmpty() ? "Добавьте заново по нику" : "@" + f.optString("username"), () -> {
                 Sheet one = new Sheet(this, f.optString("name"), false);
                 one.button("Написать", true, () -> write(f));
                 one.button("Удалить из друзей", false, () -> {
                     friends.remove(n);
                     prefs.edit().putString("friends", friends.toString()).apply();
+                    if (InboxService.self != null) InboxService.self.flush();
                 });
                 one.show();
             });

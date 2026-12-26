@@ -7,6 +7,8 @@ import android.content.SharedPreferences;
 public final class Identity {
     private static Social cached;
 
+    static synchronized void reset() { cached = null; }
+
     static synchronized Social get(Context c) throws Exception {
         if (cached != null) return cached;
         SharedPreferences prefs = c.getSharedPreferences("app", Context.MODE_PRIVATE);

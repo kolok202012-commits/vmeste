@@ -21,6 +21,7 @@ public final class Room implements Mqtt.Listener {
     public final boolean host;
     public final String code, name;
     public final String myId;
+    String myUid = ""; // аккаунт: чтобы участники могли добавить меня в друзья
     private final String myPub;
     private final Executor exec;
     private final Crypto crypto;
@@ -108,7 +109,7 @@ public final class Room implements Mqtt.Listener {
 
     private JSONObject msg(String type, Object... kv) {
         try {
-            JSONObject o = new JSONObject().put("type", type).put("from", myId).put("name", name).put("pub", myPub);
+            JSONObject o = new JSONObject().put("type", type).put("from", myId).put("name", name).put("pub", myPub).put("uid", myUid);
             for (int i = 0; i < kv.length; i += 2) o.put((String) kv[i], kv[i + 1]);
             return o;
         } catch (JSONException e) {
@@ -138,7 +139,7 @@ public final class Room implements Mqtt.Listener {
                     String from = c.getString("from");
                     boolean isNew = !people.containsKey(from);
                     if (from.equals(myId) || (isNew && people.size() >= 20)) return;
-                    people.put(from, person(from, c.optString("name", "Гость"), c.optString("pub")));
+                    people.put(from, person(from, c.optString("name", "Гость"), c.optString("pub"), c.optString("uid")));
                     seen.put(from, now);
                     refreshMembers();
                     if (isNew) {
@@ -283,14 +284,14 @@ public final class Room implements Mqtt.Listener {
     }
 
     private void refreshMembers() {
-        JSONArray m = new JSONArray().put(person(myId, name, myPub));
+        JSONArray m = new JSONArray().put(person(myId, name, myPub, myUid));
         for (JSONObject p : people.values()) m.put(p);
         members = m;
     }
 
-    private static JSONObject person(String id, String name, String pub) {
+    private static JSONObject person(String id, String name, String pub, String uid) {
         try {
-            return new JSONObject().put("id", id).put("name", name).put("pub", pub);
+            return new JSONObject().put("id", id).put("name", name).put("pub", pub).put("uid", uid);
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
