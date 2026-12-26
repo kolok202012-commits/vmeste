@@ -23,6 +23,8 @@ public final class MainActivity extends Activity {
     private TextView info, title, artist, time, total, miniTitle, roomState;
     private SeekBar bar;
     private Vinyl vinyl;
+    private Backdrop backdrop;
+    private IconButton[] tabIcons;
     private IconButton play, mic, miniPlay;
     private LinearLayout list, people, mini;
     private View[] pages;
@@ -118,11 +120,10 @@ public final class MainActivity extends Activity {
         Ui.button(p, "Войти через Яндекс", true,
                 () -> startActivityForResult(new Intent(this, LoginActivity.class), 1));
         Ui.button(p, "Вставить токен вручную", false, () -> {
-            EditText e = new EditText(this);
-            e.setSingleLine(true);
-            new AlertDialog.Builder(this).setTitle("OAuth-токен").setView(e)
-                    .setPositiveButton("Готово", (d, w) -> saveToken(e.getText().toString().trim()))
-                    .setNegativeButton("Отмена", null).show();
+            Sheet sheet = new Sheet(this, "OAuth-токен", false);
+            EditText e = sheet.input("Вставьте токен", 200);
+            sheet.button("Готово", true, () -> saveToken(e.getText().toString().trim()));
+            sheet.show();
         });
         info = Ui.text(p, "", 14, Ui.PINK);
         info.setGravity(Gravity.CENTER);
@@ -131,26 +132,29 @@ public final class MainActivity extends Activity {
 
     private void buildLobby() {
         LinearLayout p = scroller(screen());
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        String hello = hour < 5 ? "Доброй ночи" : hour < 12 ? "Доброе утро" : hour < 18 ? "Добрый день" : "Добрый вечер";
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.setPadding(0, dp(16), 0, 0);
-        Ui.bold(Ui.text(head, "Вместе  ", 36, Ui.TEXT));
+        TextView h = Ui.bold(Ui.text(head, hello, 30, Ui.TEXT));
+        h.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         head.addView(new Equalizer(this, true), new LinearLayout.LayoutParams(dp(32), dp(26)));
         p.addView(head);
 
-        LinearLayout me = Ui.card(p);
-        Ui.text(me, "Ваше имя", 13, Ui.DIM);
-        EditText name = Ui.input(me, "Как вас называть", 24);
+        LinearLayout hero = Ui.card(p);
+        hero.setBackground(Ui.gradient(this, 22));
+        Ui.bold(Ui.text(hero, "Слушать вместе", 26, Ui.TEXT));
+        Ui.text(hero, "Откройте комнату и позовите друзей", 15, 0xDDFFFFFF);
+        EditText name = Ui.input(hero, "Ваше имя", 24);
         name.setText(prefs.getString("name", ""));
-
-        LinearLayout create = Ui.card(p);
-        Ui.bold(Ui.text(create, "Своя комната", 20, Ui.TEXT));
-        Ui.text(create, "Создайте и позовите друзей", 14, Ui.DIM);
-        Ui.button(create, "Создать комнату", true, () -> start(Crypto.newRoomCode(), name, true));
+        TextView create = Ui.button(hero, "Создать комнату", false,
+                () -> start(Crypto.newRoomCode(), name, true));
+        create.setBackground(Ui.ripple(Ui.round(this, 0xFF14101F, 30)));
 
         LinearLayout join = Ui.card(p);
-        Ui.bold(Ui.text(join, "Есть код?", 20, Ui.TEXT));
-        EditText code = Ui.input(join, "Код комнаты друга", 12);
+        Ui.bold(Ui.text(join, "Есть код от друга?", 19, Ui.TEXT));
+        EditText code = Ui.input(join, "Код комнаты", 12);
         Ui.button(join, "Войти в комнату", false, () -> {
             String c = code.getText().toString().trim().toUpperCase();
             if (c.length() != 10) {
@@ -161,21 +165,37 @@ public final class MainActivity extends Activity {
             } else start(c, name, false);
         });
 
-        LinearLayout more = Ui.card(p);
-        Ui.button(more, "Сообщения", false, this::showChats);
-        Ui.button(more, "Друзья", false, this::showFriends);
-        Ui.button(more, "Уведомления", false, this::setupNotifications);
-        info = Ui.text(p, PlayerService.status, 14, Ui.PINK);
-        TextView out = Ui.text(p, "Выйти из аккаунта", 14, Ui.DIM);
-        out.setGravity(Gravity.CENTER);
-        out.setPadding(0, dp(16), 0, dp(16));
-        out.setOnClickListener(v -> {
+        LinearLayout first = new LinearLayout(this), second = new LinearLayout(this);
+        p.addView(first, Ui.params(this, -1, -2, 14));
+        p.addView(second, Ui.params(this, -1, -2, 10));
+        tile(first, IconButton.CHAT, "Сообщения", this::showChats);
+        tile(first, IconButton.PEOPLE, "Друзья", this::showFriends);
+        tile(second, IconButton.BELL, "Уведомления", this::setupNotifications);
+        tile(second, IconButton.PREV, "Выйти", () -> {
             prefs.edit().remove("token").apply();
             stopService(new Intent(this, InboxService.class));
             android.webkit.CookieManager.getInstance().removeAllCookies(null);
             render();
         });
+        info = Ui.text(p, PlayerService.status, 14, Ui.PINK);
         Ui.appearChildren(p);
+    }
+
+    private void tile(LinearLayout row, int icon, String label, Runnable click) {
+        LinearLayout t = new LinearLayout(this);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setPadding(dp(8), dp(12), dp(8), dp(12));
+        t.setBackground(Ui.ripple(Ui.round(this, 0x26FFFFFF, 14)));
+        IconButton i = new IconButton(this, icon, true, label, click);
+        i.setClickable(false);
+        t.addView(i, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        TextView text = Ui.bold(Ui.text(t, label, 14, Ui.TEXT));
+        text.setPadding(dp(8), 0, 0, 0);
+        t.setOnClickListener(v -> click.run());
+        Ui.springy(t);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+        p.leftMargin = p.rightMargin = dp(4);
+        row.addView(t, p);
     }
 
     private void start(String code, EditText nameField, boolean host) {
@@ -198,7 +218,13 @@ public final class MainActivity extends Activity {
     }
 
     private void buildRoom() {
-        LinearLayout root = screen();
+        FrameLayout base = new FrameLayout(this);
+        backdrop = new Backdrop(this);
+        base.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout root = Ui.column(this);
+        root.setFitsSystemWindows(true);
+        base.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(base);
         Room r = room();
         drawnQueue = "";
         drawnPeople = "";
@@ -259,13 +285,19 @@ public final class MainActivity extends Activity {
         root.addView(nav);
         String[] names = {"Плеер", "Очередь", "Комната"};
         tabs = new TextView[3];
+        tabIcons = new IconButton[3];
+        int[] icons = {IconButton.PLAY, IconButton.QUEUE, IconButton.PEOPLE};
         for (int i = 0; i < 3; i++) {
             int n = i;
-            TextView t = Ui.bold(Ui.text(nav, names[i], 14, Ui.DIM));
-            t.setGravity(Gravity.CENTER);
-            t.setLayoutParams(new LinearLayout.LayoutParams(0, dp(44), 1));
-            t.setOnClickListener(v -> showTab(n));
-            tabs[i] = t;
+            LinearLayout cell = Ui.column(this);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            tabIcons[i] = new IconButton(this, icons[i], false, names[i], () -> showTab(n));
+            tabIcons[i].flat();
+            cell.addView(tabIcons[i], new LinearLayout.LayoutParams(dp(34), dp(34)));
+            tabs[i] = Ui.text(cell, names[i], 12, Ui.DIM);
+            tabs[i].setGravity(Gravity.CENTER);
+            cell.setOnClickListener(v -> showTab(n));
+            nav.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
         }
         showTab(tab);
     }
@@ -341,7 +373,7 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < 3; i++) {
             pages[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
             tabs[i].setTextColor(i == n ? Ui.TEXT : Ui.DIM);
-            tabs[i].setBackground(i == n ? Ui.gradient(this, 22) : null);
+            tabIcons[i].tint(i == n ? Ui.TEXT : Ui.DIM);
         }
         pages[n].setAlpha(0f);
         pages[n].setTranslationX(n == from ? 0 : dp(n > from ? 60 : -60));
@@ -371,7 +403,9 @@ public final class MainActivity extends Activity {
             coverUri = uri;
             Vinyl target = vinyl;
             Covers.load(uri, 400, b -> {
-                if (uri.equals(coverUri)) target.setCover(b);
+                if (!uri.equals(coverUri)) return;
+                target.setCover(b);
+                backdrop.follow(b);
             });
         }
         vinyl.setSpinning(r.playing());
@@ -497,18 +531,19 @@ public final class MainActivity extends Activity {
         } else {
             return;
         }
-        new AlertDialog.Builder(this).setTitle("Включите автозапуск")
-                .setMessage("Чтобы приглашения приходили в фоне, разрешите приложению «Вместе» автозапуск.")
-                .setPositiveButton("Открыть настройки", (d, w) -> {
-                    try {
-                        startActivity(new Intent().setComponent(new ComponentName(screen[0], screen[1])));
-                    } catch (RuntimeException e) {
-                        // на этой прошивке другого адреса: открываем страницу приложения
-                        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.parse("package:" + getPackageName())));
-                    }
-                })
-                .setNegativeButton("Позже", null).show();
+        Sheet sheet = new Sheet(this, "Включите автозапуск", false);
+        sheet.message("Чтобы приглашения приходили в фоне, разрешите приложению «Вместе» автозапуск.");
+        sheet.button("Открыть настройки", true, () -> {
+            try {
+                startActivity(new Intent().setComponent(new ComponentName(screen[0], screen[1])));
+            } catch (RuntimeException e) {
+                // на этой прошивке другого адреса: открываем страницу приложения
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+            }
+        });
+        sheet.button("Позже", false, () -> { });
+        sheet.show();
     }
 
     // ---- микрофон ----
@@ -596,13 +631,16 @@ public final class MainActivity extends Activity {
             toast(name + " уже у вас в друзьях");
             return;
         }
-        new AlertDialog.Builder(this).setTitle("Добавить в друзья: " + name + "?")
-                .setPositiveButton("Отправить заявку", (d, w) -> {
-                    if (send(pub, "friend", "")) {
-                        remember("asked", name, pub, "");
-                        toast("Заявка отправлена");
-                    }
-                }).setNegativeButton("Отмена", null).show();
+        Sheet sheet = new Sheet(this, name, false);
+        sheet.message("Отправить заявку в друзья?");
+        sheet.button("Добавить в друзья", true, () -> {
+            if (send(pub, "friend", "")) {
+                remember("asked", name, pub, "");
+                toast("Заявка отправлена");
+            }
+        });
+        sheet.button("Отмена", false, () -> { });
+        sheet.show();
     }
 
     private void received(JSONObject m) {
@@ -610,36 +648,41 @@ public final class MainActivity extends Activity {
         long age = System.currentTimeMillis() - m.optLong("t");
         boolean friend = indexOf(stored("friends"), pub) >= 0;
         if (type.equals("friend")) {
-            new AlertDialog.Builder(this).setTitle(name + " хочет добавить вас в друзья")
-                    .setPositiveButton("Принять", (d, w) -> {
-                        remember("friends", name, pub, m.optString("push"));
-                        send(pub, "accept", "");
-                    }).setNegativeButton("Отклонить", null).show();
+            Sheet sheet = new Sheet(this, name, false);
+            sheet.message("Хочет добавить вас в друзья");
+            sheet.button("Принять", true, () -> {
+                remember("friends", name, pub, m.optString("push"));
+                send(pub, "accept", "");
+            });
+            sheet.button("Отклонить", false, () -> { });
+            sheet.show();
         } else if (type.equals("accept") && indexOf(stored("asked"), pub) >= 0) {
             remember("friends", name, pub, m.optString("push"));
             toast(name + " теперь у вас в друзьях");
         } else if (type.equals("invite") && friend && age < 3 * 60 * 60 * 1000L) {
-            new AlertDialog.Builder(this).setTitle(name + " приглашает в комнату")
-                    .setPositiveButton("Войти", (d, w) -> {
-                        if (prefs.contains("token")) {
-                            enter(m.optString("code"), prefs.getString("name", "Гость"), false);
-                        }
-                    }).setNegativeButton("Не сейчас", null).show();
+            Sheet sheet = new Sheet(this, name, false);
+            sheet.message("Приглашает слушать вместе");
+            sheet.button("Войти в комнату", true, () -> {
+                if (prefs.contains("token")) {
+                    enter(m.optString("code"), prefs.getString("name", "Гость"), false);
+                }
+            });
+            sheet.button("Не сейчас", false, () -> { });
+            sheet.show();
         }
-    }
-
-    private String[] namesOf(JSONArray list) {
-        String[] names = new String[list.length()];
-        for (int i = 0; i < names.length; i++) names[i] = list.optJSONObject(i).optString("name");
-        return names;
     }
 
     private void showMembers() {
         Room r = room();
         if (r == null) return;
         JSONArray m = r.members();
-        new AlertDialog.Builder(this).setTitle("Нажмите, чтобы добавить в друзья")
-                .setItems(namesOf(m), (d, i) -> askFriend(m.optJSONObject(i))).show();
+        Sheet sheet = new Sheet(this, "Участники", false);
+        LinearLayout list = sheet.list();
+        for (int i = 0; i < m.length(); i++) {
+            JSONObject p = m.optJSONObject(i);
+            sheet.item(list, 0, p.optString("name"), p.optString("name"), "Добавить в друзья", () -> askFriend(p));
+        }
+        sheet.show();
     }
 
     private void inviteFriends() {
@@ -650,14 +693,18 @@ public final class MainActivity extends Activity {
             toast("Друзей пока нет: добавьте их из списка участников");
             return;
         }
-        new AlertDialog.Builder(this).setTitle("Кого пригласить")
-                .setItems(namesOf(friends), (d, i) -> {
-                    JSONObject f = friends.optJSONObject(i);
-                    if (send(f.optString("pub"), "invite", r.code)) {
-                        toast("Приглашение отправлено");
-                        push(f.optString("push"));
-                    }
-                }).show();
+        Sheet sheet = new Sheet(this, "Кого пригласить", false);
+        LinearLayout list = sheet.list();
+        for (int i = 0; i < friends.length(); i++) {
+            JSONObject f = friends.optJSONObject(i);
+            sheet.item(list, 0, f.optString("name"), f.optString("name"), "Отправить приглашение", () -> {
+                if (send(f.optString("pub"), "invite", r.code)) {
+                    toast("Приглашение отправлено");
+                    push(f.optString("push"));
+                }
+            });
+        }
+        sheet.show();
     }
 
     private String pushTopic() {
@@ -682,56 +729,58 @@ public final class MainActivity extends Activity {
 
     private void setupNotifications() {
         boolean on = prefs.getBoolean("background", true);
-        new AlertDialog.Builder(this).setTitle("Уведомления").setItems(new String[]{
-                on ? "Приём в фоне: включён (выключить)" : "Приём в фоне: выключен (включить)",
-                "Настроить разрешения заново",
-                "Запасной канал через ntfy"}, (d, w) -> {
-            if (w == 0) {
-                prefs.edit().putBoolean("background", !on).apply();
-                InboxService.start(this);
-                toast(on ? "Приглашения придут, только пока приложение открыто" : "Приём в фоне включён");
-            } else if (w == 1) {
-                askPermissions();
-            } else {
-                setupPush();
-            }
-        }).show();
+        Sheet sheet = new Sheet(this, "Уведомления", false);
+        LinearLayout list = sheet.list();
+        sheet.item(list, IconButton.BELL, null, "Приём в фоне: " + (on ? "включён" : "выключен"),
+                on ? "Нажмите, чтобы выключить" : "Нажмите, чтобы включить", () -> {
+                    prefs.edit().putBoolean("background", !on).apply();
+                    InboxService.start(this);
+                    toast(on ? "Приглашения придут, только пока приложение открыто" : "Приём в фоне включён");
+                });
+        sheet.item(list, IconButton.CHECK, null, "Разрешения", "Настроить заново", this::askPermissions);
+        sheet.item(list, IconButton.SEND, null, "Запасной канал ntfy", "Уведомления через другое приложение",
+                this::setupPush);
+        sheet.show();
     }
 
     private void setupPush() {
         String topic = pushTopic();
-        new AlertDialog.Builder(this).setTitle("Уведомления о приглашениях")
-                .setMessage("1. Установите бесплатное приложение ntfy.\n2. Нажмите «Подписаться».\n"
-                        + "Если не открылось, добавьте в ntfy канал вручную:\n" + topic)
-                .setPositiveButton("Подписаться", (d, w) -> {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("ntfy://ntfy.sh/" + topic)));
-                    } catch (ActivityNotFoundException e) {
-                        toast("Сначала установите ntfy");
-                    }
-                })
-                .setNegativeButton("Скопировать канал", (d, w) -> {
-                    getSystemService(ClipboardManager.class)
-                            .setPrimaryClip(ClipData.newPlainText("ntfy", topic));
-                    toast("Скопировано");
-                }).show();
+        Sheet sheet = new Sheet(this, "Канал ntfy", false);
+        sheet.message("1. Установите бесплатное приложение ntfy.\n2. Нажмите «Подписаться».\n"
+                + "Если не открылось, добавьте в ntfy канал вручную:\n" + topic);
+        sheet.button("Подписаться", true, () -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("ntfy://ntfy.sh/" + topic)));
+            } catch (ActivityNotFoundException e) {
+                toast("Сначала установите ntfy");
+            }
+        });
+        sheet.button("Скопировать канал", false, () -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("ntfy", topic));
+            toast("Скопировано");
+        });
+        sheet.show();
     }
 
     private void showFriends() {
         JSONArray friends = stored("friends");
-        if (friends.length() == 0) {
-            toast("Друзей пока нет: добавьте их из комнаты");
-            return;
-        }
-        new AlertDialog.Builder(this).setTitle("Друзья").setItems(namesOf(friends), (d, i) -> {
+        Sheet sheet = new Sheet(this, "Друзья", false);
+        if (friends.length() == 0) sheet.message("Пока никого. Добавьте друзей из комнаты.");
+        LinearLayout list = sheet.list();
+        for (int i = 0; i < friends.length(); i++) {
             JSONObject f = friends.optJSONObject(i);
-            new AlertDialog.Builder(this).setTitle(f.optString("name"))
-                    .setPositiveButton("Написать", (x, w) -> write(f))
-                    .setNegativeButton("Удалить из друзей", (x, w) -> {
-                        friends.remove(i);
-                        prefs.edit().putString("friends", friends.toString()).apply();
-                    }).show();
-        }).show();
+            int n = i;
+            sheet.item(list, 0, f.optString("name"), f.optString("name"), "Написать или удалить", () -> {
+                Sheet one = new Sheet(this, f.optString("name"), false);
+                one.button("Написать", true, () -> write(f));
+                one.button("Удалить из друзей", false, () -> {
+                    friends.remove(n);
+                    prefs.edit().putString("friends", friends.toString()).apply();
+                });
+                one.show();
+            });
+        }
+        sheet.show();
     }
 
     private void write(JSONObject friend) {
@@ -745,21 +794,22 @@ public final class MainActivity extends Activity {
 
     /** Список переписок: личные и комнаты, новые сверху. */
     private void showChats() {
-        List<String> convs = new ArrayList<>(), titles = new ArrayList<>(), rows = new ArrayList<>();
+        Sheet sheet = new Sheet(this, "Сообщения", true);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = Ui.column(this);
+        scroll.addView(list);
+        sheet.body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         try (Cursor c = ChatStore.get(this).chats()) {
             while (c.moveToNext()) {
+                String conv = c.getString(0), title = c.getString(1);
                 int unread = c.getInt(4);
-                convs.add(c.getString(0));
-                titles.add(c.getString(1));
-                rows.add(c.getString(1) + (unread > 0 ? "  (" + unread + ")" : "") + "\n" + c.getString(2));
+                sheet.item(list, 0, title, title + (unread > 0 ? "  • " + unread : ""), c.getString(2),
+                        () -> startActivity(ChatActivity.intent(this, conv, title)));
             }
         }
-        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Сообщения")
-                .setPositiveButton("Написать другу", (d, w) -> showFriends())
-                .setNegativeButton("Закрыть", null);
-        b.setItems(rows.toArray(new String[0]),
-                (d, i) -> startActivity(ChatActivity.intent(this, convs.get(i), titles.get(i))));
-        b.show();
+        if (list.getChildCount() == 0) Ui.text(list, "Переписок пока нет", 15, Ui.DIM);
+        sheet.button("Написать другу", true, this::showFriends);
+        sheet.show();
     }
 
     private void progress() {
@@ -777,20 +827,19 @@ public final class MainActivity extends Activity {
     // ---- выбор треков ----
 
     private interface Load { JSONArray run(Yandex api) throws Exception; }
-
-    private void chooseSource() {
-        new AlertDialog.Builder(this).setTitle("Откуда добавить")
-                .setItems(new String[]{"Мне нравится", "Мои плейлисты", "Поиск"}, (d, w) -> {
-                    if (w == 0) load(Yandex::likedTracks, this::pickTracks);
-                    else if (w == 1) load(Yandex::playlists, this::pickPlaylist);
-                    else searchDialog();
-                }).show();
-    }
-
     private interface Done { void run(JSONArray result); }
 
+    private void chooseSource() {
+        Sheet sheet = new Sheet(this, "Добавить в очередь", false);
+        LinearLayout list = sheet.list();
+        sheet.item(list, IconButton.HEART, null, "Мне нравится", "Ваши любимые треки",
+                () -> pickFrom("Мне нравится", Yandex::likedTracks));
+        sheet.item(list, IconButton.QUEUE, null, "Мои плейлисты", "Подборки из вашего аккаунта", this::pickPlaylist);
+        sheet.item(list, IconButton.SEARCH, null, "Поиск", "Любой трек Яндекс Музыки", this::searchTracks);
+        sheet.show();
+    }
+
     private void load(Load what, Done then) {
-        toast("Загружаем…");
         String token = prefs.getString("token", "");
         io.execute(() -> {
             try {
@@ -804,55 +853,55 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void searchDialog() {
-        EditText e = new EditText(this);
-        e.setSingleLine(true);
-        new AlertDialog.Builder(this).setTitle("Название или исполнитель").setView(e)
-                .setPositiveButton("Найти", (d, w) -> {
-                    String q = e.getText().toString().trim();
-                    if (!q.isEmpty()) load(api -> api.search(q), this::pickTracks);
-                }).setNegativeButton("Отмена", null).show();
+    private TrackSheet trackSheet(String header, TrackSheet.Search search) {
+        return new TrackSheet(this, header, search, picked -> {
+            if (room() != null) room().add(picked);
+        });
     }
 
-    private void pickPlaylist(JSONArray playlists) {
-        if (playlists.length() == 0) {
-            toast("Плейлистов нет");
-            return;
-        }
-        String[] names = new String[playlists.length()];
-        for (int i = 0; i < names.length; i++) {
-            JSONObject p = playlists.optJSONObject(i);
-            names[i] = p.optString("title") + " (" + p.optInt("count") + ")";
-        }
-        new AlertDialog.Builder(this).setTitle("Плейлист").setItems(names, (d, w) -> {
-            int kind = playlists.optJSONObject(w).optInt("kind");
-            load(api -> api.playlistTracks(kind), this::pickTracks);
-        }).show();
+    private void pickFrom(String header, Load what) {
+        TrackSheet sheet = trackSheet(header, null);
+        load(what, sheet::set);
     }
 
-    private void pickTracks(JSONArray tracks) {
-        if (tracks.length() == 0) {
-            toast("Ничего не нашлось");
-            return;
-        }
-        String[] names = new String[tracks.length()];
-        boolean[] checked = new boolean[tracks.length()];
-        for (int i = 0; i < names.length; i++) {
-            JSONObject t = tracks.optJSONObject(i);
-            names[i] = t.optString("title") + " — " + t.optString("artist");
-        }
-        new AlertDialog.Builder(this).setTitle("Отметьте треки (до 50 за раз)")
-                .setMultiChoiceItems(names, checked, (d, i, on) -> checked[i] = on)
-                .setPositiveButton("В очередь", (d, w) -> add(tracks, checked))
-                .setNegativeButton("Отмена", null).show();
+    private void searchTracks() {
+        String[] latest = {""};
+        TrackSheet[] sheet = new TrackSheet[1];
+        sheet[0] = trackSheet("Поиск", q -> {
+            latest[0] = q;
+            load(api -> api.search(q), found -> {
+                if (q.equals(latest[0])) sheet[0].set(found);
+            });
+        });
     }
 
-    private void add(JSONArray tracks, boolean[] checked) {
-        JSONArray picked = new JSONArray();
-        for (int i = 0; i < checked.length && picked.length() < 50; i++) {
-            if (checked[i]) picked.put(tracks.optJSONObject(i));
-        }
-        if (picked.length() > 0 && room() != null) room().add(picked);
+    private void pickPlaylist() {
+        Sheet sheet = new Sheet(this, "Мои плейлисты", true);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = Ui.column(this);
+        scroll.addView(list);
+        sheet.body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView wait = Ui.text(list, "Загружаем…", 15, Ui.DIM);
+        sheet.show();
+        load(Yandex::playlists, all -> {
+            list.removeView(wait);
+            if (all.length() == 0) Ui.text(list, "Плейлистов нет", 15, Ui.DIM);
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject p = all.optJSONObject(i);
+                String title = p.optString("title");
+                LinearLayout row = Sheet.row(list, 0, title, title, "Треков: " + p.optInt("count"));
+                ImageView art = new ImageView(this);
+                art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                ((FrameLayout) row.getChildAt(0)).addView(art, new FrameLayout.LayoutParams(-1, -1));
+                Covers.load(p.optString("cover"), 200, art::setImageBitmap);
+                row.setOnClickListener(v -> {
+                    sheet.close();
+                    pickFrom(title, api -> api.playlistTracks(p.optInt("kind")));
+                });
+                Ui.springy(row);
+                Ui.appear(row, i);
+            }
+        });
     }
 
     // ---- мелочи ----

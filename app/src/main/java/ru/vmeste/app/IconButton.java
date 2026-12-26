@@ -7,12 +7,14 @@ import android.view.View;
 
 /** Круглая кнопка с нарисованным значком. */
 final class IconButton extends View {
-    static final int PLAY = 0, PAUSE = 1, NEXT = 2, PREV = 3, MIC = 4, PLUS = 5, CHAT = 6, SEND = 7;
+    static final int PLAY = 0, PAUSE = 1, NEXT = 2, PREV = 3, MIC = 4, PLUS = 5, CHAT = 6, SEND = 7,
+            QUEUE = 8, PEOPLE = 9, CHECK = 10, HEART = 11, SEARCH = 12, BELL = 13;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final boolean accent;
     private int icon;
-    private boolean active;
+    private boolean active, plain, filled;
+    private int tint = Ui.TEXT;
 
     IconButton(Context c, int icon, boolean accent, String description, Runnable click) {
         super(c);
@@ -22,6 +24,22 @@ final class IconButton extends View {
         setClickable(true);
         setOnClickListener(v -> click.run());
         Ui.springy(this);
+    }
+
+    /** Только значок, без круга. */
+    void flat() {
+        plain = true;
+        invalidate();
+    }
+
+    void tint(int color) {
+        tint = color;
+        invalidate();
+    }
+
+    void setActiveColor(boolean on) {
+        filled = on;
+        invalidate();
     }
 
     void setIcon(int i) {
@@ -50,16 +68,16 @@ final class IconButton extends View {
             canvas.drawCircle(cx, cy, r + (Math.min(cx, cy) - r) * k, paint);
             paint.setAlpha(255);
         }
-        if (accent || active) {
+        if (accent || active || filled) {
             paint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r, Ui.VIOLET, Ui.PINK,
                     Shader.TileMode.CLAMP));
         } else {
             paint.setShader(null);
             paint.setColor(0x26FFFFFF);
         }
-        canvas.drawCircle(cx, cy, r, paint);
+        if (!plain) canvas.drawCircle(cx, cy, r, paint);
         paint.setShader(null);
-        paint.setColor(Ui.TEXT);
+        paint.setColor(tint);
 
         float s = r * 0.42f;
         Path p = new Path();
@@ -99,6 +117,42 @@ final class IconButton extends View {
                 p.lineTo(cx - s * 0.7f, cy + s);
                 p.lineTo(cx, cy + s * 0.4f);
                 p.close();
+                break;
+            case QUEUE:
+                for (int i = -1; i <= 1; i++) {
+                    p.addRoundRect(cx - s, cy + i * s * 0.65f - s * 0.12f, cx + s, cy + i * s * 0.65f + s * 0.12f,
+                            6, 6, Path.Direction.CW);
+                }
+                break;
+            case PEOPLE:
+                p.addCircle(cx, cy - s * 0.45f, s * 0.45f, Path.Direction.CW);
+                p.addRoundRect(cx - s * 0.85f, cy + s * 0.2f, cx + s * 0.85f, cy + s, s * 0.45f, s * 0.45f,
+                        Path.Direction.CW);
+                break;
+            case CHECK:
+            case SEARCH:
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(s * 0.24f);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                if (icon == CHECK) {
+                    canvas.drawLine(cx - s * 0.75f, cy, cx - s * 0.2f, cy + s * 0.55f, paint);
+                    canvas.drawLine(cx - s * 0.2f, cy + s * 0.55f, cx + s * 0.8f, cy - s * 0.55f, paint);
+                } else {
+                    canvas.drawCircle(cx - s * 0.2f, cy - s * 0.2f, s * 0.65f, paint);
+                    canvas.drawLine(cx + s * 0.3f, cy + s * 0.3f, cx + s * 0.9f, cy + s * 0.9f, paint);
+                }
+                paint.setStyle(Paint.Style.FILL);
+                break;
+            case HEART:
+                p.moveTo(cx, cy + s * 0.9f);
+                p.cubicTo(cx - s * 1.8f, cy - s * 0.3f, cx - s * 0.6f, cy - s * 1.4f, cx, cy - s * 0.4f);
+                p.cubicTo(cx + s * 0.6f, cy - s * 1.4f, cx + s * 1.8f, cy - s * 0.3f, cx, cy + s * 0.9f);
+                break;
+            case BELL:
+                p.addRoundRect(cx - s * 0.65f, cy - s * 0.8f, cx + s * 0.65f, cy + s * 0.5f, s * 0.65f, s * 0.65f,
+                        Path.Direction.CW);
+                p.addRect(cx - s * 0.9f, cy + s * 0.25f, cx + s * 0.9f, cy + s * 0.55f, Path.Direction.CW);
+                p.addCircle(cx, cy + s * 0.8f, s * 0.22f, Path.Direction.CW);
                 break;
             default:
                 triangle(p, cx - s * 0.7f, cy, s * 1.7f, s * 0.9f);

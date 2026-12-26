@@ -48,7 +48,10 @@ public final class Yandex {
         JSONArray out = new JSONArray();
         for (int i = 0; i < in.length(); i++) {
             JSONObject p = in.getJSONObject(i);
-            out.put(new JSONObject().put("kind", p.getInt("kind"))
+            JSONObject art = p.optJSONObject("cover");
+            String cover = art == null ? "" : art.optString("uri");
+            if (cover.isEmpty()) cover = p.optString("ogImage");
+            out.put(new JSONObject().put("cover", cover).put("kind", p.getInt("kind"))
                     .put("title", p.optString("title")).put("count", p.optInt("trackCount")));
         }
         return out;
@@ -99,7 +102,11 @@ public final class Yandex {
                 if (j > 0) artists.append(", ");
                 artists.append(a.getJSONObject(j).optString("name"));
             }
-            out.put(new JSONObject().put("id", t.getString("id")).put("title", t.optString("title"))
+            JSONArray albums = t.optJSONArray("albums");
+            JSONObject album = albums == null ? null : albums.optJSONObject(0);
+            out.put(new JSONObject().put("album", album == null ? "" : album.optString("title"))
+                    .put("explicit", "explicit".equals(t.optString("contentWarning")))
+                    .put("id", t.getString("id")).put("title", t.optString("title"))
                     .put("artist", artists.toString()).put("dur", t.optLong("durationMs"))
                     .put("cover", t.optString("coverUri")));
         }
