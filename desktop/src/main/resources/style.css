@@ -1,0 +1,31 @@
+.root { -fx-font-family: "Segoe UI", "DejaVu Sans"; -fx-font-size: 14px; -fx-base: #1c2b28; -fx-accent: #2fbf71; -fx-focus-color: #2fbf71; -fx-faint-focus-color: transparent; }
+.label { -fx-text-fill: white; }
+.dim { -fx-text-fill: #b7c6c1; -fx-font-size: 12px; }
+.h1 { -fx-font-size: 30px; -fx-font-weight: bold; }
+.h2 { -fx-font-size: 18px; -fx-font-weight: bold; }
+.window { -fx-background-color: rgba(18,30,28,0.42); -fx-background-radius: 26; -fx-border-color: rgba(255,255,255,0.55); -fx-border-radius: 26; -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.55), 34, 0.1, 0, 12); }
+.glass { -fx-background-color: rgba(255,255,255,0.10); -fx-background-radius: 18; -fx-border-color: rgba(255,255,255,0.35); -fx-border-radius: 18; }
+.hero { -fx-background-color: rgba(8,14,13,0.82); -fx-background-radius: 18; -fx-border-color: rgba(255,255,255,0.25); -fx-border-radius: 18; }
+.button { -fx-background-color: rgba(255,255,255,0.13); -fx-background-radius: 20; -fx-border-color: rgba(255,255,255,0.3); -fx-border-radius: 20; -fx-text-fill: white; -fx-padding: 8 18; -fx-cursor: hand; }
+.button:hover { -fx-background-color: rgba(255,255,255,0.24); }
+.button.primary { -fx-background-color: #25a866; -fx-border-color: transparent; -fx-font-weight: bold; }
+.button.primary:hover { -fx-background-color: #2fbf71; }
+.button.round { -fx-background-radius: 30; -fx-border-radius: 30; -fx-padding: 0; -fx-min-width: 36; -fx-min-height: 36; -fx-max-width: 36; -fx-max-height: 36; }
+.button.big { -fx-min-width: 46; -fx-min-height: 46; -fx-max-width: 46; -fx-max-height: 46; }
+.button.nav { -fx-background-color: transparent; -fx-border-color: transparent; -fx-alignment: center-left; -fx-padding: 9 12; -fx-font-size: 15px; }
+.button.nav:hover { -fx-background-color: rgba(255,255,255,0.12); }
+.button.nav.on { -fx-background-color: rgba(47,191,113,0.35); -fx-font-weight: bold; }
+.text-field, .password-field { -fx-background-color: rgba(255,255,255,0.14); -fx-background-radius: 18; -fx-border-color: rgba(255,255,255,0.3); -fx-border-radius: 18; -fx-text-fill: white; -fx-prompt-text-fill: #b7c6c1; -fx-padding: 9 14; }
+.row { -fx-background-radius: 12; -fx-padding: 6 10; -fx-cursor: hand; }
+.row:hover { -fx-background-color: rgba(255,255,255,0.14); }
+.row.on { -fx-background-color: rgba(47,191,113,0.28); }
+.friend { -fx-background-color: rgba(255,255,255,0.12); -fx-background-radius: 26; -fx-border-color: rgba(255,255,255,0.3); -fx-border-radius: 26; -fx-padding: 7 10; -fx-cursor: hand; }
+.bubble { -fx-background-color: rgba(255,255,255,0.18); -fx-background-radius: 16; -fx-padding: 8 13; }
+.bubble.mine { -fx-background-color: #23935a; }
+.scroll-pane, .scroll-pane > .viewport { -fx-background-color: transparent; -fx-background: transparent; -fx-padding: 0; }
+.scroll-bar { -fx-background-color: transparent; }
+.scroll-bar .thumb { -fx-background-color: rgba(255,255,255,0.28); -fx-background-radius: 6; }
+.scroll-bar .track, .scroll-bar .increment-button, .scroll-bar .decrement-button { -fx-background-color: transparent; }
+.slider .track { -fx-background-color: rgba(255,255,255,0.28); -fx-background-radius: 3; -fx-pref-height: 4; }
+.slider .thumb { -fx-background-color: #2fbf71; -fx-pref-width: 12; -fx-pref-height: 12; }
+.dialog-pane { -fx-background-color: #1c2b28; }

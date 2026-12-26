@@ -86,6 +86,9 @@ public final class ChatStore extends SQLiteOpenHelper {
         getWritableDatabase().insertWithOnConflict("msg", null, v, SQLiteDatabase.CONFLICT_IGNORE);
     }
 
+    /** Открытый экран перечитает переписку. */
+    void refresh() { changed(); }
+
     void clear() {
         getWritableDatabase().delete("msg", null, null);
     }

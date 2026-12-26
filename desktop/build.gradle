@@ -1,0 +1,36 @@
+plugins {
+    id "java"
+    id "application"
+    id "org.openjfx.javafxplugin" version "0.1.0"
+}
+
+repositories { mavenCentral() }
+
+dependencies {
+    // тот же org.json, что и на Android
+    implementation "com.vaadin.external.google:android-json:0.0.20131108.vaadin1"
+}
+
+javafx {
+    version = "21.0.4"
+    modules = ["javafx.controls", "javafx.media", "javafx.web", "javafx.swing"]
+}
+
+sourceSets.main.java {
+    // общий с телефоном код: комнаты, аккаунты, Яндекс Музыка
+    srcDir "../app/src/main/java"
+    include "**/Adpcm.java", "**/Clock.java", "**/Cloud.java", "**/Crypto.java", "**/Mixer.java",
+            "**/Mqtt.java", "**/Push.java", "**/Room.java", "**/Social.java", "**/Yandex.java",
+            "**/Launcher.java", "**/App.java", "**/Store.java", "**/Session.java", "**/PcVoice.java", "**/Look.java"
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = "UTF-8" }
+
+application { mainClass = "ru.vmeste.app.Launcher" }
+
+jar { archiveFileName = "vmeste.jar" }
+
+tasks.register("libs", Copy) {
+    from jar, configurations.runtimeClasspath
+    into layout.buildDirectory.dir("libs-all")
+}

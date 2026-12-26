@@ -1,0 +1,948 @@
+package ru.vmeste.app;
+
+import java.io.File;
+import java.nio.file.*;
+import java.text.SimpleDateFormat;
+import java.util.*;
+import java.util.concurrent.*;
+import javafx.animation.*;
+import javafx.application.*;
+import javafx.embed.swing.SwingFXUtils;
+import javafx.geometry.*;
+import javafx.scene.*;
+import javafx.scene.control.*;
+import javafx.scene.image.*;
+import javafx.scene.layout.*;
+import javafx.scene.shape.Rectangle;
+import javafx.scene.web.WebView;
+import javafx.stage.Stage;
+import javafx.util.Duration;
+import org.json.*;
+
+/** Окно «Вместе» для компьютера: меню слева, музыка в центре, друзья справа, плеер снизу. */
+public final class App extends Application {
+    private static final String LOGIN = "https://oauth.yandex.ru/authorize?response_type=token"
+            + "&client_id=23cabbbdc6cd418abb4b39c32c41195d";
+
+    private final ExecutorService io = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "work");
+        t.setDaemon(true);
+        return t;
+    });
+    private final Map<String, Image> covers = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Image> e) { return size() > 200; }
+    };
+
+    private Stage stage;
+    private Store store;
+    private Session session;
+    private boolean demo;
+
+    private final StackPane root = new StackPane();
+    private VBox center, friendsBox;
+    private final Map<String, Button> nav = new LinkedHashMap<>();
+    private String page = "home", chat = "", chatTitle = "";
+    private Label status;
+
+    private ImageView barCover;
+    private Label barTitle, barArtist, barTime, barTotal;
+    private Button play, mic;
+    private Slider seek;
+    private String drawn = "";
+
+    @Override public void start(Stage primary) throws Exception {
+        stage = primary;
+        List<String> args = getParameters().getRaw();
+        demo = args.contains("--shot");
+        String base = System.getenv("APPDATA");
+        Path dir = demo ? Files.createTempDirectory("vmeste")
+                : base == null ? Paths.get(System.getProperty("user.home"), ".vmeste") : Paths.get(base, "Vmeste");
+        store = new Store(dir, new Store.Events() {
+            @Override public void changed() { Platform.runLater(App.this::redraw); }
+            @Override public void incoming(JSONObject m) { Platform.runLater(() -> received(m)); }
+        });
+        Scene scene = new Scene(root, 1280, 780);
+        scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
+        stage.setTitle("Вместе");
+        stage.setMinWidth(1100);
+        stage.setMinHeight(680);
+        stage.setScene(scene);
+        stage.show();
+        if (demo) {
+            shots(new File(args.get(args.indexOf("--shot") + 1)));
+            return;
+        }
+        route();
+        Timeline clock = new Timeline(new KeyFrame(Duration.millis(400), e -> progress()));
+        clock.setCycleCount(Animation.INDEFINITE);
+        clock.play();
+    }
+
+    @Override public void stop() {
+        if (session != null) session.close();
+        store.stop();
+        System.exit(0);
+    }
+
+    // ---- экраны ----
+
+    private void route() {
+        if (store.get("token").isEmpty()) yandexScreen();
+        else if (!store.signedIn()) accountScreen();
+        else {
+            store.start();
+            mainScreen();
+        }
+    }
+
+    private void backdrop(Node content) {
+        Pane sky = new Pane();
+        sky.setMinSize(0, 0);
+        javafx.scene.canvas.Canvas forest = Look.forest(1920, 1200);
+        sky.getChildren().add(forest);
+        Rectangle clip = new Rectangle();
+        clip.widthProperty().bind(sky.widthProperty());
+        clip.heightProperty().bind(sky.heightProperty());
+        sky.setClip(clip);
+        root.getChildren().setAll(sky, content);
+    }
+
+    private VBox dialogCard(Node... nodes) {
+        VBox card = new VBox(12, nodes);
+        card.getStyleClass().add("window");
+        card.setPadding(new Insets(30));
+        card.setMaxSize(440, Region.USE_PREF_SIZE);
+        card.setAlignment(Pos.CENTER);
+        return card;
+    }
+
+    private void yandexScreen() {
+        Label info = label("Нужна подписка Яндекс Плюс", "dim");
+        info.setWrapText(true);
+        Button enter = button("Войти через Яндекс", "primary", null);
+        enter.setOnAction(e -> {
+            WebView web = new WebView();
+            Stage window = new Stage();
+            window.setTitle("Вход в Яндекс");
+            window.initOwner(stage);
+            window.setScene(new Scene(web, 520, 720));
+            final boolean[] done = {false};
+            web.getEngine().locationProperty().addListener((o, was, url) -> {
+                int i = url.indexOf("access_token=");
+                String host = java.net.URI.create(url.split("#")[0].split("\\?")[0]).getHost();
+                if (done[0] || i < 0 || host == null || !(host.equals("yandex.ru") || host.endsWith(".yandex.ru"))) return;
+                done[0] = true;
+                String token = url.substring(i + 13).split("&")[0];
+                Platform.runLater(window::close);
+                info.setText("Проверяем подписку…");
+                work(() -> {
+                    new Yandex(token).checkAccount();
+                    return null;
+                }, x -> {
+                    store.set("token", token);
+                    route();
+                }, info::setText);
+            });
+            web.getEngine().load(LOGIN);
+            window.show();
+        });
+        backdrop(dialogCard(label("Вместе", "h1"), label("Слушайте музыку с друзьями одновременно", "dim"),
+                enter, info));
+    }
+
+    private void accountScreen() {
+        TextField nick = field("Ник: латиница, цифры, _"), name = field("Имя (для нового аккаунта)");
+        PasswordField pass = new PasswordField();
+        pass.setPromptText("Пароль, от 8 символов");
+        Label info = label("Тот же аккаунт работает и на телефоне", "dim");
+        info.setWrapText(true);
+        Button create = button("Создать аккаунт", "primary", null), login = button("Войти", "", null);
+        create.setMaxWidth(Double.MAX_VALUE);
+        login.setMaxWidth(Double.MAX_VALUE);
+        for (Button b : new Button[]{create, login}) {
+            b.setOnAction(e -> {
+                String user = nick.getText().trim().toLowerCase(Locale.ROOT).replace("@", "");
+                if (!Cloud.validName(user)) {
+                    info.setText("Ник: от 3 до 20 знаков, латиница, цифры и _");
+                } else if (pass.getText().length() < 8) {
+                    info.setText("Пароль: не меньше 8 символов");
+                } else {
+                    create.setDisable(true);
+                    login.setDisable(true);
+                    info.setText("Подождите…");
+                    String password = pass.getText(), title = name.getText().trim();
+                    work(() -> {
+                        store.signIn(b == create, user, title, password);
+                        return null;
+                    }, x -> route(), why -> {
+                        create.setDisable(false);
+                        login.setDisable(false);
+                        info.setText(why);
+                    });
+                }
+            });
+        }
+        backdrop(dialogCard(label("Ваш профиль", "h1"), nick, name, pass, create, login, info,
+                label("Пароль восстановить нельзя: запишите его.", "dim")));
+    }
+
+    private void mainScreen() {
+        nav.clear();
+        VBox menu = new VBox(4);
+        menu.getStyleClass().add("glass");
+        menu.setPadding(new Insets(14));
+        menu.setPrefWidth(220);
+        menu.setMinWidth(220);
+        Label brand = label("Вместе", "h1");
+        brand.setStyle("-fx-text-fill: #5ee6a0;");
+        menu.getChildren().addAll(brand, label("@" + store.get("username"), "dim"), gap(10), label("Меню", "h2"));
+        menuItem(menu, "home", Look.HOME, "Главная");
+        menuItem(menu, "search", Look.SEARCH, "Поиск");
+        menuItem(menu, "likes", Look.HEART, "Мне нравится");
+        menuItem(menu, "playlists", Look.LIST, "Плейлисты");
+        menuItem(menu, "chats", Look.CHAT, "Сообщения");
+        menuItem(menu, "room", Look.ROOM, "Комната");
+        Region fill = new Region();
+        VBox.setVgrow(fill, Priority.ALWAYS);
+        menu.getChildren().addAll(fill, button("Выйти", "", this::logout));
+
+        center = new VBox(12);
+        HBox.setHgrow(center, Priority.ALWAYS);
+        center.setMinWidth(0);
+
+        friendsBox = new VBox(8);
+        VBox right = new VBox(10, label("Друзья", "h2"), button("Найти по нику", "primary", this::findFriend),
+                scroll(friendsBox));
+        right.getStyleClass().add("glass");
+        right.setPadding(new Insets(14));
+        right.setPrefWidth(250);
+        right.setMinWidth(250);
+
+        HBox top = new HBox(14, menu, center, right);
+        VBox.setVgrow(top, Priority.ALWAYS);
+        status = label("", "dim");
+        VBox window = new VBox(10, top, status, playerBar());
+        window.getStyleClass().add("window");
+        window.setPadding(new Insets(16));
+        StackPane.setMargin(window, new Insets(22));
+        backdrop(window);
+        drawFriends();
+        show(page);
+    }
+
+    private Node playerBar() {
+        barCover = new ImageView();
+        barCover.setFitWidth(56);
+        barCover.setFitHeight(56);
+        round(barCover, 56, 56);
+        barTitle = label("Ничего не играет", "h2");
+        barArtist = label("", "dim");
+        VBox names = new VBox(2, barTitle, barArtist);
+        names.setAlignment(Pos.CENTER_LEFT);
+        names.setPrefWidth(230);
+        names.setMinWidth(0);
+
+        play = round(Look.PLAY, "Играть", () -> {
+            if (session == null) return;
+            if (session.room.playing()) session.room.pause();
+            else session.room.play();
+        });
+        play.getStyleClass().add("big");
+        HBox buttons = new HBox(12, round(Look.PREV, "Назад", () -> {
+            if (session != null) session.room.prev();
+        }), play, round(Look.NEXT, "Дальше", () -> {
+            if (session != null) session.room.next();
+        }));
+        buttons.setAlignment(Pos.CENTER);
+        seek = new Slider(0, 1, 0);
+        HBox.setHgrow(seek, Priority.ALWAYS);
+        seek.valueChangingProperty().addListener((o, was, now) -> {
+            if (!now && session != null) session.room.seek((long) seek.getValue());
+        });
+        seek.setOnMouseReleased(e -> {
+            if (session != null) session.room.seek((long) seek.getValue());
+        });
+        barTime = label("0:00", "dim");
+        barTotal = label("0:00", "dim");
+        HBox line = new HBox(8, barTime, seek, barTotal);
+        line.setAlignment(Pos.CENTER);
+        VBox middle = new VBox(4, buttons, line);
+        HBox.setHgrow(middle, Priority.ALWAYS);
+
+        mic = round(Look.MIC, "Микрофон (лучше в наушниках)", () -> {
+            if (session != null) session.setMic(!session.micOn());
+        });
+        Slider volume = new Slider(0, 1, 0.8);
+        volume.setPrefWidth(110);
+        volume.valueProperty().addListener((o, was, now) -> {
+            if (session != null) session.volume = now.doubleValue();
+        });
+        HBox extra = new HBox(10, mic, label("Громкость", "dim"), volume);
+        extra.setAlignment(Pos.CENTER_RIGHT);
+
+        HBox bar = new HBox(16, barCover, names, middle, extra);
+        bar.setAlignment(Pos.CENTER_LEFT);
+        bar.getStyleClass().add("glass");
+        bar.setPadding(new Insets(10, 16, 10, 12));
+        return bar;
+    }
+
+    private void menuItem(VBox menu, String id, String icon, String title) {
+        Button b = new Button(title, Look.icon(icon, 18));
+        b.getStyleClass().add("nav");
+        b.setGraphicTextGap(12);
+        b.setMaxWidth(Double.MAX_VALUE);
+        b.setOnAction(e -> {
+            if (id.equals("chats")) chat = "";
+            show(id);
+        });
+        nav.put(id, b);
+        menu.getChildren().add(b);
+    }
+
+    private void show(String id) {
+        page = id;
+        drawn = "";
+        nav.forEach((k, b) -> {
+            b.getStyleClass().remove("on");
+            if (k.equals(id)) b.getStyleClass().add("on");
+        });
+        center.getChildren().clear();
+        switch (id) {
+            case "search": searchPage(); break;
+            case "likes": tracksPage("Мне нравится", api -> api.likedTracks()); break;
+            case "playlists": playlistsPage(); break;
+            case "chats": chatsPage(); break;
+            case "room": roomPage(); break;
+            default: homePage();
+        }
+    }
+
+    private void homePage() {
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        String hello = hour < 5 ? "Доброй ночи" : hour < 12 ? "Доброе утро" : hour < 18 ? "Добрый день" : "Добрый вечер";
+        Label sub = label(session == null ? "Откройте комнату и позовите друзей"
+                : "Вы в комнате " + session.room.code, "dim");
+        Label big = label("Слушать вместе", "h1");
+        big.setStyle("-fx-font-size: 44px;");
+        TextField code = field("Код комнаты от друга");
+        code.setPrefWidth(220);
+        HBox actions = new HBox(10, button("Создать комнату", "primary", () -> join(Crypto.newRoomCode(), true)),
+                code, button("Войти", "", () -> {
+            String c = code.getText().trim().toUpperCase(Locale.ROOT);
+            if (c.length() != 10) status.setText("В коде 10 символов");
+            else join(c, false);
+        }));
+        VBox hero = new VBox(14, big, sub, actions);
+        hero.getStyleClass().add("hero");
+        hero.setPadding(new Insets(28));
+        center.getChildren().addAll(label(hello + ", " + store.get("name"), "h1"), hero);
+        VBox queue = new VBox(2);
+        VBox box = panel("Очередь", scroll(queue));
+        center.getChildren().add(box);
+        fillQueue(queue);
+    }
+
+    private void roomPage() {
+        if (session == null) {
+            center.getChildren().addAll(label("Комната", "h1"), label("Вы пока не в комнате", "dim"),
+                    button("Создать комнату", "primary", () -> join(Crypto.newRoomCode(), true)));
+            return;
+        }
+        Room r = session.room;
+        Button copy = button("Скопировать код " + r.code, "", () -> {
+            javafx.scene.input.ClipboardContent c = new javafx.scene.input.ClipboardContent();
+            c.putString(r.code);
+            javafx.scene.input.Clipboard.getSystemClipboard().setContent(c);
+            status.setText("Код скопирован");
+        });
+        HBox people = new HBox(8);
+        for (int i = 0; i < r.members().length(); i++) {
+            JSONObject m = r.members().optJSONObject(i);
+            boolean talking = r.talking(m.optString("id"));
+            Button b = button(m.optString("name") + (talking ? "  · говорит" : ""), talking ? "primary" : "",
+                    () -> askFriend(m));
+            b.setTooltip(new Tooltip("Добавить в друзья"));
+            people.getChildren().add(b);
+        }
+        HBox head = new HBox(12, label("Комната", "h1"), copy, button("Выйти из комнаты", "", this::leave));
+        head.setAlignment(Pos.CENTER_LEFT);
+        center.getChildren().addAll(head, people, conversation("r:" + r.code, null));
+    }
+
+    private interface Load { JSONArray run(Yandex api) throws Exception; }
+
+    private void tracksPage(String title, Load load) {
+        VBox list = new VBox(2, label("Загружаем…", "dim"));
+        center.getChildren().addAll(label(title, "h1"), panel("Треки", scroll(list)));
+        String token = store.get("token");
+        work(() -> load.run(new Yandex(token)), tracks -> fillTracks(list, tracks),
+                why -> list.getChildren().setAll(label(why, "dim")));
+    }
+
+    private void searchPage() {
+        TextField q = field("Трек или исполнитель, затем Enter");
+        VBox list = new VBox(2, label("Введите название", "dim"));
+        q.setOnAction(e -> {
+            String text = q.getText().trim();
+            if (text.isEmpty()) return;
+            list.getChildren().setAll(label("Ищем…", "dim"));
+            String token = store.get("token");
+            work(() -> new Yandex(token).search(text), tracks -> fillTracks(list, tracks),
+                    why -> list.getChildren().setAll(label(why, "dim")));
+        });
+        center.getChildren().addAll(label("Поиск", "h1"), q, panel("Найденное", scroll(list)));
+        Platform.runLater(q::requestFocus);
+    }
+
+    private void playlistsPage() {
+        VBox list = new VBox(2, label("Загружаем…", "dim"));
+        center.getChildren().addAll(label("Плейлисты", "h1"), panel("Ваши подборки", scroll(list)));
+        String token = store.get("token");
+        work(() -> new Yandex(token).playlists(), all -> {
+            list.getChildren().clear();
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject p = all.optJSONObject(i);
+                HBox row = row(cover(p.optString("cover"), 52), p.optString("title"), "Треков: " + p.optInt("count"));
+                row.setOnMouseClicked(e -> {
+                    center.getChildren().clear();
+                    tracksPage(p.optString("title"), api -> api.playlistTracks(p.optInt("kind")));
+                });
+                list.getChildren().add(row);
+            }
+            if (all.length() == 0) list.getChildren().add(label("Плейлистов нет", "dim"));
+        }, why -> list.getChildren().setAll(label(why, "dim")));
+    }
+
+    private void fillTracks(VBox list, JSONArray tracks) {
+        list.getChildren().clear();
+        if (tracks.length() == 0) list.getChildren().add(label("Ничего не нашлось", "dim"));
+        for (int i = 0; i < tracks.length(); i++) {
+            JSONObject t = tracks.optJSONObject(i);
+            Button add = round(Look.PLUS, "В очередь", () -> {
+                if (session == null) {
+                    status.setText("Сначала создайте комнату или войдите в неё");
+                    return;
+                }
+                session.room.add(new JSONArray().put(t));
+                status.setText("Добавлено: " + t.optString("title"));
+            });
+            HBox row = trackRow(i + 1, t, add);
+            row.setOnMouseClicked(e -> {
+                if (e.getClickCount() == 2) add.fire();
+            });
+            list.getChildren().add(row);
+        }
+    }
+
+    private void fillQueue(VBox list) {
+        list.getChildren().clear();
+        if (session == null || session.room.queue().length() == 0) {
+            list.getChildren().add(label("Пусто. Добавьте треки из поиска или своих плейлистов.", "dim"));
+            return;
+        }
+        Room r = session.room;
+        for (int i = 0; i < r.queue().length(); i++) {
+            JSONObject t = r.queue().optJSONObject(i);
+            String qid = t.optString("qid");
+            Button remove = button("✕", "round", () -> r.remove(qid));
+            HBox row = trackRow(i + 1, t, remove);
+            if (i == r.index()) row.getStyleClass().add("on");
+            row.setOnMouseClicked(e -> r.jump(qid));
+            list.getChildren().add(row);
+        }
+    }
+
+    private HBox trackRow(int number, JSONObject t, Button action) {
+        Label n = label(String.valueOf(number), "dim");
+        n.setMinWidth(26);
+        String explicit = t.optBoolean("explicit") ? "  🅴" : "";
+        HBox row = row(cover(t.optString("cover"), 44), t.optString("title") + explicit, t.optString("artist"));
+        row.getChildren().add(0, n);
+        Label album = label(t.has("album") ? t.optString("album") : t.optString("by"), "dim");
+        album.setPrefWidth(160);
+        album.setMinWidth(0);
+        Label length = label(time(t.optLong("dur")), "dim");
+        length.setMinWidth(42);
+        row.getChildren().addAll(album, length, action);
+        return row;
+    }
+
+    private void chatsPage() {
+        if (!chat.isEmpty()) {
+            HBox head = new HBox(12, button("‹ Назад", "", () -> {
+                chat = "";
+                show("chats");
+            }), label(chatTitle, "h1"));
+            head.setAlignment(Pos.CENTER_LEFT);
+            center.getChildren().addAll(head, conversation(chat, friendByConv(chat)));
+            return;
+        }
+        VBox list = new VBox(4);
+        Map<String, JSONObject> last = new LinkedHashMap<>();
+        JSONArray friends = store.list("friends");
+        List<String> convs = new ArrayList<>();
+        for (int i = 0; i < friends.length(); i++) {
+            String conv = conv(friends.optJSONObject(i));
+            List<JSONObject> m = store.messages(conv);
+            last.put(conv, friends.optJSONObject(i));
+            convs.add(conv);
+            HBox row = row(avatar(friends.optJSONObject(i).optString("name")), friends.optJSONObject(i).optString("name"),
+                    m.isEmpty() ? "Напишите первым" : m.get(m.size() - 1).optString("text"));
+            row.setOnMouseClicked(e -> openChat(conv, last.get(conv).optString("name")));
+            list.getChildren().add(row);
+        }
+        if (convs.isEmpty()) list.getChildren().add(label("Найдите друзей по нику справа", "dim"));
+        center.getChildren().addAll(label("Сообщения", "h1"), panel("Переписки", scroll(list)));
+    }
+
+    /** Переписка с полем ввода. friend == null означает чат комнаты. */
+    private Node conversation(String conv, JSONObject friend) {
+        VBox list = new VBox(8);
+        list.setPadding(new Insets(6));
+        SimpleDateFormat when = new SimpleDateFormat("d MMM HH:mm", new Locale("ru"));
+        for (JSONObject m : store.messages(conv)) {
+            boolean mine = m.optBoolean("mine");
+            String mark = mine && conv.startsWith("d:")
+                    ? m.optInt("state") == 2 ? "  ✓✓" : m.optInt("state") == 1 ? "  ✓" : "  🕓" : "";
+            VBox bubble = new VBox(2);
+            if (!mine && conv.startsWith("r:")) bubble.getChildren().add(label(m.optString("name"), "dim"));
+            Label text = label(m.optString("text"), "");
+            text.setWrapText(true);
+            bubble.getChildren().addAll(text, label(when.format(new Date(m.optLong("t"))) + mark, "dim"));
+            bubble.getStyleClass().add("bubble");
+            if (mine) bubble.getStyleClass().add("mine");
+            bubble.setMaxWidth(440);
+            HBox line = new HBox(bubble);
+            line.setAlignment(mine ? Pos.CENTER_RIGHT : Pos.CENTER_LEFT);
+            list.getChildren().add(line);
+        }
+        ScrollPane scroll = scroll(list);
+        Platform.runLater(() -> scroll.setVvalue(1));
+        TextField input = field("Сообщение, затем Enter");
+        HBox.setHgrow(input, Priority.ALWAYS);
+        Runnable send = () -> {
+            String text = input.getText().trim();
+            if (text.isEmpty()) return;
+            if (text.length() > 1000) text = text.substring(0, 1000);
+            if (friend == null) {
+                if (session == null) return;
+                session.room.say(text);
+            } else {
+                try {
+                    store.write(friend, text);
+                } catch (Exception e) {
+                    status.setText("Не отправилось");
+                    return;
+                }
+            }
+            input.clear();
+        };
+        input.setOnAction(e -> send.run());
+        VBox box = new VBox(8, scroll, new HBox(8, input, button("Отправить", "primary", send)));
+        box.getStyleClass().add("glass");
+        box.setPadding(new Insets(12));
+        VBox.setVgrow(box, Priority.ALWAYS);
+        return box;
+    }
+
+    // ---- комната ----
+
+    private void join(String code, boolean host) {
+        leave();
+        status.setText("Подключаемся…");
+        work(() -> {
+            Social me = store.me();
+            return new Session(host, code, store.get("name"), me.id, me.pub, store.get("uid"), store.get("token"),
+                    store, () -> Platform.runLater(this::redraw), why -> Platform.runLater(() -> status.setText(why)));
+        }, s -> {
+            if (session != null) session.close();
+            session = s;
+            status.setText("");
+            show("home");
+        }, why -> status.setText("Не получилось: " + why));
+    }
+
+    private void leave() {
+        if (session == null) return;
+        session.close();
+        session = null;
+        show("home");
+        progress();
+    }
+
+    /** Перерисовывает только то, что могло измениться, не теряя набранный текст. */
+    private void redraw() {
+        if (center == null || !store.signedIn()) return;
+        drawFriends();
+        progress();
+        StringBuilder key = new StringBuilder(page + chat);
+        if (session != null) {
+            key.append(session.room.queue()).append(session.room.index()).append(session.room.members());
+            for (int i = 0; i < session.room.members().length(); i++) {
+                key.append(session.room.talking(session.room.members().optJSONObject(i).optString("id")));
+            }
+            key.append(store.messages("r:" + session.room.code).size());
+        }
+        for (JSONObject m : store.messages(chat)) key.append(m.optInt("state"));
+        if (key.toString().equals(drawn)) return;
+        drawn = key.toString();
+        if (page.equals("home") || page.equals("room") || page.equals("chats")) {
+            TextField typing = stage.getScene().getFocusOwner() instanceof TextField
+                    ? (TextField) stage.getScene().getFocusOwner() : null;
+            String text = typing == null ? "" : typing.getText(), prompt = typing == null ? "" : typing.getPromptText();
+            center.getChildren().clear();
+            if (page.equals("home")) homePage();
+            else if (page.equals("room")) roomPage();
+            else chatsPage();
+            if (typing != null) restore(center, prompt, text);
+        }
+    }
+
+    private void restore(javafx.scene.Parent parent, String prompt, String text) {
+        for (Node n : parent.getChildrenUnmodifiable()) {
+            if (n instanceof TextField && prompt.equals(((TextField) n).getPromptText())) {
+                TextField f = (TextField) n;
+                f.setText(text);
+                Platform.runLater(() -> {
+                    f.requestFocus();
+                    f.positionCaret(text.length());
+                });
+            } else if (n instanceof javafx.scene.Parent) {
+                restore((javafx.scene.Parent) n, prompt, text);
+            }
+        }
+    }
+
+    private String barQid = null;
+
+    private void progress() {
+        if (seek == null) return;
+        Room r = session == null ? null : session.room;
+        JSONObject cur = r == null ? null : r.current();
+        String qid = cur == null ? "" : cur.optString("qid");
+        if (!qid.equals(barQid)) {
+            barQid = qid;
+            barTitle.setText(cur == null ? "Ничего не играет" : cur.optString("title"));
+            barArtist.setText(cur == null ? "" : cur.optString("artist"));
+            barCover.setImage(cur == null ? null : image(cur.optString("cover")));
+        }
+        ((javafx.scene.shape.SVGPath) play.getGraphic()).setContent(r != null && r.playing() ? Look.PAUSE : Look.PLAY);
+        mic.getStyleClass().remove("primary");
+        if (session != null && session.micOn()) mic.getStyleClass().add("primary");
+        long dur = cur == null ? 0 : cur.optLong("dur");
+        long pos = cur == null ? 0 : Math.max(0, Math.min(r.position(), dur));
+        seek.setMax(Math.max(1, dur));
+        if (!seek.isValueChanging() && !seek.isPressed()) seek.setValue(pos);
+        barTime.setText(time(pos));
+        barTotal.setText(time(dur));
+    }
+
+    // ---- друзья ----
+
+    private static String conv(JSONObject friend) {
+        try {
+            return "d:" + Social.idOf(friend.optString("pub"));
+        } catch (Exception e) {
+            return "d:?";
+        }
+    }
+
+    private JSONObject friendByConv(String conv) {
+        JSONArray friends = store.list("friends");
+        for (int i = 0; i < friends.length(); i++) {
+            if (conv(friends.optJSONObject(i)).equals(conv)) return friends.optJSONObject(i);
+        }
+        return new JSONObject();
+    }
+
+    private void openChat(String conv, String title) {
+        chat = conv;
+        chatTitle = title;
+        show("chats");
+    }
+
+    private void drawFriends() {
+        friendsBox.getChildren().clear();
+        JSONArray friends = store.list("friends");
+        if (friends.length() == 0) friendsBox.getChildren().add(label("Пока никого", "dim"));
+        for (int i = 0; i < friends.length(); i++) {
+            JSONObject f = friends.optJSONObject(i);
+            VBox names = new VBox(label(f.optString("name"), ""), label("@" + f.optString("username"), "dim"));
+            HBox.setHgrow(names, Priority.ALWAYS);
+            HBox row = new HBox(10, avatar(f.optString("name")), names);
+            row.setAlignment(Pos.CENTER_LEFT);
+            row.getStyleClass().add("friend");
+            row.setOnMouseClicked(e -> friendMenu(f).show(row, e.getScreenX(), e.getScreenY()));
+            friendsBox.getChildren().add(row);
+        }
+    }
+
+    private ContextMenu friendMenu(JSONObject f) {
+        MenuItem write = new MenuItem("Написать"), invite = new MenuItem("Пригласить в комнату"),
+                remove = new MenuItem("Удалить из друзей");
+        write.setOnAction(e -> openChat(conv(f), f.optString("name")));
+        invite.setDisable(session == null);
+        invite.setOnAction(e -> {
+            String code = session.room.code, from = store.get("name");
+            work(() -> {
+                store.send(f, "invite", code);
+                Push.invite(f.optString("push"), from);
+                return null;
+            }, x -> status.setText("Приглашение отправлено"), why -> status.setText(why));
+        });
+        remove.setOnAction(e -> {
+            store.forget(f.optString("pub"));
+            drawFriends();
+        });
+        return new ContextMenu(write, invite, remove);
+    }
+
+    private void findFriend() {
+        TextInputDialog d = new TextInputDialog();
+        d.initOwner(stage);
+        d.setTitle("Найти друга");
+        d.setHeaderText(null);
+        d.setContentText("Ник:");
+        d.showAndWait().ifPresent(text -> {
+            String q = text.trim().toLowerCase(Locale.ROOT).replace("@", "");
+            work(() -> store.cloud().find(q), found -> {
+                if (found == null) status.setText("Такого ника нет");
+                else askFriend(found);
+            }, why -> status.setText(why));
+        });
+    }
+
+    private boolean confirm(String title, String text) {
+        Alert a = new Alert(Alert.AlertType.CONFIRMATION, text, ButtonType.YES, ButtonType.NO);
+        a.initOwner(stage);
+        a.setTitle(title);
+        a.setHeaderText(null);
+        return a.showAndWait().orElse(ButtonType.NO) == ButtonType.YES;
+    }
+
+    private void askFriend(JSONObject person) {
+        String pub = person.optString("pub"), name = person.optString("name");
+        if (pub.isEmpty() || pub.equals(store.get("pub")) || person.optString("uid").isEmpty()) return;
+        if (Store.indexOf(store.list("friends"), pub) >= 0) {
+            status.setText(name + " уже у вас в друзьях");
+            return;
+        }
+        if (!confirm(name, "Отправить заявку в друзья?")) return;
+        work(() -> {
+            store.send(person, "friend", "");
+            return null;
+        }, x -> {
+            store.remember("asked", person);
+            status.setText("Заявка отправлена");
+        }, why -> status.setText(why));
+    }
+
+    private void received(JSONObject m) {
+        if (center == null) return;
+        String type = m.optString("type"), name = m.optString("name"), pub = m.optString("pub");
+        if (type.equals("friend") && confirm(name, name + " (@" + m.optString("username") + ") хочет дружить. Принять?")) {
+            store.remember("friends", m);
+            work(() -> {
+                store.send(m, "accept", "");
+                return null;
+            }, x -> drawFriends(), why -> status.setText(why));
+        } else if (type.equals("accept")) {
+            status.setText(name + " теперь у вас в друзьях");
+        } else if (type.equals("invite") && Store.indexOf(store.list("friends"), pub) >= 0
+                && System.currentTimeMillis() - m.optLong("t") < 3 * 60 * 60 * 1000L
+                && confirm(name, name + " приглашает слушать вместе. Войти?")) {
+            join(m.optString("code"), false);
+        } else if (type.equals("dm")) {
+            status.setText("Новое сообщение от " + name);
+            java.awt.Toolkit.getDefaultToolkit().beep();
+        }
+    }
+
+    private void logout() {
+        if (!confirm("Выход", "Выйти из аккаунта? Чаты вернутся после входа.")) return;
+        leave();
+        store.signOut();
+        store.set("token", "");
+        java.net.CookieHandler.setDefault(new java.net.CookieManager());
+        center = null;
+        seek = null;
+        page = "home";
+        chat = "";
+        route();
+    }
+
+    // ---- мелочи ----
+
+    private interface Done<T> { void accept(T value); }
+
+    private <T> void work(Callable<T> task, Done<T> ok, Done<String> failed) {
+        io.execute(() -> {
+            try {
+                T value = task.call();
+                Platform.runLater(() -> ok.accept(value));
+            } catch (Exception e) {
+                String why = e instanceof java.net.UnknownHostException || e instanceof java.net.SocketTimeoutException
+                        ? "Нет связи. Проверьте интернет или включите VPN" : String.valueOf(e.getMessage());
+                Platform.runLater(() -> failed.accept(why));
+            }
+        });
+    }
+
+    private static Label label(String text, String style) {
+        Label l = new Label(text);
+        if (!style.isEmpty()) l.getStyleClass().add(style);
+        return l;
+    }
+
+    private static Button button(String text, String style, Runnable click) {
+        Button b = new Button(text);
+        for (String s : style.split(" ")) if (!s.isEmpty()) b.getStyleClass().add(s);
+        b.setMinWidth(Region.USE_PREF_SIZE);
+        if (click != null) b.setOnAction(e -> click.run());
+        return b;
+    }
+
+    private static Button round(String icon, String hint, Runnable click) {
+        Button b = new Button();
+        b.setGraphic(Look.icon(icon, 16));
+        b.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        b.getStyleClass().add("round");
+        b.setTooltip(new Tooltip(hint));
+        b.setOnAction(e -> click.run());
+        return b;
+    }
+
+    private static TextField field(String prompt) {
+        TextField f = new TextField();
+        f.setPromptText(prompt);
+        return f;
+    }
+
+    private static Region gap(double h) {
+        Region r = new Region();
+        r.setMinHeight(h);
+        return r;
+    }
+
+    private static ScrollPane scroll(Node content) {
+        ScrollPane s = new ScrollPane(content);
+        s.setFitToWidth(true);
+        s.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        VBox.setVgrow(s, Priority.ALWAYS);
+        return s;
+    }
+
+    private static VBox panel(String title, Node content) {
+        VBox v = new VBox(8, label(title, "h2"), content);
+        v.getStyleClass().add("glass");
+        v.setPadding(new Insets(14));
+        VBox.setVgrow(v, Priority.ALWAYS);
+        return v;
+    }
+
+    private static HBox row(Node art, String title, String sub) {
+        Label a = label(title, ""), b = label(sub, "dim");
+        a.setStyle("-fx-font-weight: bold;");
+        VBox names = new VBox(1, a, b);
+        names.setMinWidth(0);
+        names.setPrefWidth(120);
+        HBox.setHgrow(names, Priority.ALWAYS);
+        HBox row = new HBox(12, art, names);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.getStyleClass().add("row");
+        return row;
+    }
+
+    private static void round(Node n, double w, double h) {
+        Rectangle clip = new Rectangle(w, h);
+        clip.setArcWidth(16);
+        clip.setArcHeight(16);
+        n.setClip(clip);
+    }
+
+    private Image image(String uri) {
+        // обложки берём только с серверов Яндекса
+        if (!uri.startsWith("avatars.yandex.net/")) return null;
+        return covers.computeIfAbsent(uri, u -> new Image("https://" + u.replace("%%", "200x200"), true));
+    }
+
+    private Node cover(String uri, double size) {
+        StackPane p = new StackPane(Look.icon(Look.ROOM, size / 2));
+        p.setStyle("-fx-background-color: #2c6b52; -fx-background-radius: 8;");
+        p.setMinSize(size, size);
+        p.setMaxSize(size, size);
+        Image image = image(uri);
+        if (image != null) {
+            ImageView v = new ImageView(image);
+            v.setFitWidth(size);
+            v.setFitHeight(size);
+            p.getChildren().add(v);
+        }
+        round(p, size, size);
+        return p;
+    }
+
+    private static Node avatar(String name) {
+        Label l = new Label(name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase());
+        l.setStyle("-fx-background-color: #2c8a62; -fx-background-radius: 30; -fx-font-weight: bold;");
+        l.setAlignment(Pos.CENTER);
+        l.setMinSize(38, 38);
+        return l;
+    }
+
+    private static String time(long ms) {
+        return String.format("%d:%02d", ms / 60000, ms / 1000 % 60);
+    }
+
+    // ---- снимки экрана для проверки вида при сборке ----
+
+    private void shots(File dir) throws Exception {
+        dir.mkdirs();
+        store.set("username", "alex");
+        store.set("name", "Алекс");
+        store.set("uid", "demo");
+        store.set("pub", "demo");
+        JSONArray friends = new JSONArray();
+        for (String[] f : new String[][]{{"Маша", "masha"}, {"Тимур", "timur_07"}, {"Равиль", "ravil"}}) {
+            friends.put(new JSONObject().put("name", f[0]).put("username", f[1]).put("pub", f[1]).put("uid", f[1]));
+        }
+        store.set("friends", friends.toString());
+        String conv = conv(friends.getJSONObject(0));
+        store.add(conv, "Маша", "1", false, "Маша", "", "Привет! Включишь тот трек?", 1000, 2, true);
+        store.add(conv, "Маша", "2", true, "", "", "Уже добавляю", 2000, 2, true);
+        List<Runnable> steps = new ArrayList<>();
+        steps.add(this::accountScreen);
+        steps.add(() -> {
+            mainScreen();
+            JSONArray tracks = new JSONArray();
+            try {
+                for (String[] t : new String[][]{{"Утренний туман", "Северный лес"}, {"Огни на воде", "Тихий берег"},
+                        {"Дорога домой", "Полночь"}, {"Зелёный свет", "Компас"}}) {
+                    tracks.put(new JSONObject().put("title", t[0]).put("artist", t[1]).put("album", "Демо")
+                            .put("dur", 198000));
+                }
+            } catch (JSONException ignored) { }
+            VBox list = new VBox(2);
+            fillTracks(list, tracks);
+            center.getChildren().remove(center.getChildren().size() - 1);
+            center.getChildren().add(panel("Популярное", scroll(list)));
+        });
+        steps.add(() -> openChat(conv, "Маша"));
+        Timeline t = new Timeline();
+        for (int i = 0; i < steps.size(); i++) {
+            int n = i;
+            t.getKeyFrames().add(new KeyFrame(Duration.seconds(i * 3 + 0.5), e -> steps.get(n).run()));
+            t.getKeyFrames().add(new KeyFrame(Duration.seconds(i * 3 + 2.8), e -> {
+                try {
+                    javax.imageio.ImageIO.write(SwingFXUtils.fromFXImage(stage.getScene().snapshot(null), null), "png",
+                            new File(dir, "pc" + (n + 1) + ".png"));
+                } catch (Exception ex) {
+                    ex.printStackTrace();
+                }
+                if (n == steps.size() - 1) Platform.exit();
+            }));
+        }
+        t.play();
+    }
+}

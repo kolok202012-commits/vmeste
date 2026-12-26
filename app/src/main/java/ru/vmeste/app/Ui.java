@@ -12,8 +12,9 @@ import android.widget.*;
 
 /** Общий стиль «Вместе»: цвета, карточки, кнопки, анимации. */
 final class Ui {
-    static final int BG = 0xFF0E0B1A, CARD = 0xCC1D1833, LINE = 0x22FFFFFF, TEXT = 0xFFFFFFFF,
-            DIM = 0xFFA9A3C8, VIOLET = 0xFF8B5CF6, PINK = 0xFFEC4899, CYAN = 0xFF22D3EE;
+    // «стекло» над туманным лесом: полупрозрачные панели и зелёный акцент
+    static final int BG = 0xFF101A18, CARD = 0x2BFFFFFF, LINE = 0x55FFFFFF, TEXT = 0xFFFFFFFF,
+            DIM = 0xFFB7C6C1, VIOLET = 0xFF1F9D63, PINK = 0xFF35C98A, CYAN = 0xFF8FF0C0;
 
     static int dp(Context c, float v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
 

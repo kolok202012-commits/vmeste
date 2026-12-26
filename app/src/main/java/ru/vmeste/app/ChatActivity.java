@@ -30,7 +30,6 @@ public final class ChatActivity extends Activity {
 
         LinearLayout page = Ui.column(this);
         page.setFitsSystemWindows(true);
-        page.setBackgroundColor(Ui.BG);
         TextView head = Ui.bold(Ui.text(page, name, 22, Ui.TEXT));
         head.setPadding(Ui.dp(this, 20), Ui.dp(this, 16), Ui.dp(this, 20), Ui.dp(this, 12));
 
@@ -68,7 +67,7 @@ public final class ChatActivity extends Activity {
                 row.setGravity(mine ? Gravity.END : Gravity.START);
                 TextView v = (TextView) row.getChildAt(0);
                 v.setText(text);
-                v.setBackground(mine ? Ui.gradient(c, 18) : Ui.round(c, 0xFF231D3D, 18));
+                v.setBackground(mine ? Ui.gradient(c, 18) : Ui.round(c, 0x3DFFFFFF, 18));
                 // выезжают только свежие сообщения, а не вся история при прокрутке
                 row.animate().cancel();
                 row.setAlpha(1f);
@@ -96,7 +95,10 @@ public final class ChatActivity extends Activity {
             if (!text.isEmpty() && send(text)) input.setText("");
         }), new LinearLayout.LayoutParams(Ui.dp(this, 58), Ui.dp(this, 58)));
         page.addView(row);
-        setContentView(page);
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.addView(new Forest(this), new android.widget.FrameLayout.LayoutParams(-1, -1));
+        root.addView(page, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
     }
 
     private boolean send(String text) {

@@ -21,7 +21,7 @@ final class Sheet {
         body = Ui.column(a);
         float r = Ui.dp(a, 28);
         GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF2A2247, 0xFF141022});
+                new int[]{0xF22B3D39, 0xF5111B19});
         bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         body.setBackground(bg);
         body.setPadding(Ui.dp(a, 18), Ui.dp(a, 10), Ui.dp(a, 18), Ui.dp(a, 18));

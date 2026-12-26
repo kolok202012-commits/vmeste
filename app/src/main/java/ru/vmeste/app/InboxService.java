@@ -22,7 +22,7 @@ public final class InboxService extends Service {
     private Social me;
     private volatile boolean closed;
     private volatile HttpURLConnection stream;
-    private Thread reader;
+    private Thread reader, follower;
     private final ScheduledExecutorService net = Executors.newSingleThreadScheduledExecutor();
 
     static boolean background(Context c) {
@@ -158,6 +158,53 @@ public final class InboxService extends Service {
         return true;
     }
 
+    private volatile HttpURLConnection mirror;
+
+    /** Подхватывает переписку, которую тот же аккаунт ведёт на компьютере. */
+    private void follow() {
+        long pause = 2000;
+        while (!closed) {
+            try {
+                Cloud cloud = Account.cloud(this);
+                if (cloud != null) {
+                    HttpURLConnection c = cloud.stream("private/" + cloud.uid + "/history");
+                    mirror = c;
+                    try (BufferedReader r = new BufferedReader(
+                            new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
+                        String line;
+                        while (!closed && (line = r.readLine()) != null) {
+                            if (line.equals("event: auth_revoked") || line.equals("event: cancel")) break;
+                            if (line.startsWith("data: {")) {
+                                merge(new JSONObject(line.substring(6)).optJSONObject("data"));
+                                pause = 2000;
+                            }
+                        }
+                    } finally {
+                        c.disconnect();
+                    }
+                }
+            } catch (Exception ignored) { }
+            try {
+                Thread.sleep(pause);
+            } catch (InterruptedException e) {
+                return;
+            }
+            pause = Math.min(pause * 2, 60000);
+        }
+    }
+
+    private void merge(JSONObject records) {
+        if (records == null) return;
+        String vault = prefs().getString("vault", "");
+        ChatStore store = ChatStore.get(this);
+        for (java.util.Iterator<String> i = records.keys(); i.hasNext(); ) {
+            try {
+                store.restore(new JSONObject(Cloud.open(vault, records.getString(i.next()))));
+            } catch (Exception ignored) { }
+        }
+        store.refresh();
+    }
+
     /** Держит открытое соединение с ящиком входящих, переподключается при обрывах. */
     private void listen() {
         long pause = 2000;
@@ -203,6 +250,8 @@ public final class InboxService extends Service {
         net.scheduleWithFixedDelay(this::flushNow, 1, 60, TimeUnit.SECONDS);
         reader = new Thread(this::listen, "inbox");
         reader.start();
+        follower = new Thread(this::follow, "history");
+        follower.start();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -264,6 +313,9 @@ public final class InboxService extends Service {
         closed = true;
         net.shutdown();
         if (reader != null) reader.interrupt();
+        if (follower != null) follower.interrupt();
+        HttpURLConnection m = mirror;
+        if (m != null) new Thread(m::disconnect).start();
         HttpURLConnection c = stream;
         if (c != null) new Thread(c::disconnect).start();
         self = null;

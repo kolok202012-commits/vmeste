@@ -50,7 +50,7 @@ final class Vinyl extends View {
         paint.setShader(null);
         paint.setStyle(Paint.Style.FILL);
         paint.setShadowLayer(Ui.dp(getContext(), 18), 0, 0, 0x888B5CF6);
-        paint.setColor(0xFF14101F);
+        paint.setColor(0x66000000);
         canvas.drawCircle(cx, cy, r, paint);
         paint.clearShadowLayer();
 

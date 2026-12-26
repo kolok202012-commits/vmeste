@@ -8,13 +8,13 @@ import android.view.View;
 /** Фон плеера: плавно перекрашивается под цвет обложки. */
 final class Backdrop extends View {
     private final Paint paint = new Paint();
-    private int color = 0xFF3B2A6B;
+    private int color = 0xFF2C4A42;
     private ValueAnimator running;
 
     Backdrop(Context c) { super(c); }
 
     void follow(Bitmap cover) {
-        int target = 0xFF3B2A6B;
+        int target = 0xFF2C4A42;
         if (cover != null) {
             int p = Bitmap.createScaledBitmap(cover, 1, 1, true).getPixel(0, 0);
             float[] hsv = new float[3];

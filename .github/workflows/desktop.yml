@@ -1,0 +1,45 @@
+name: PC
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', 'app/src/main/java/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - run: gradle -p desktop libs --no-daemon
+      - name: Package
+        run: >
+          jpackage --type app-image --name Vmeste --input desktop/build/libs-all --main-jar vmeste.jar
+          --main-class ru.vmeste.app.Launcher --dest out --java-options "-Dfile.encoding=UTF-8"
+          --add-modules java.base,java.desktop,java.logging,java.xml,java.naming,java.scripting,java.net.http,java.prefs,jdk.crypto.ec,jdk.crypto.cryptoki,jdk.unsupported,jdk.unsupported.desktop,jdk.jsobject,jdk.xml.dom,jdk.charsets,jdk.localedata
+      - name: Screenshots
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $p = Start-Process out\Vmeste\Vmeste.exe -ArgumentList '--shot', "$pwd\shots" -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill() }
+          Get-ChildItem shots
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Path out\Vmeste -DestinationPath Vmeste-PC.zip
+          gh release create "pc-${{ github.run_number }}" Vmeste-PC.zip --title "Вместе для Windows, сборка ${{ github.run_number }}" --notes "Распакуйте архив и запустите Vmeste.exe." --latest=false
+      - name: Save screenshots
+        shell: bash
+        continue-on-error: true
+        run: |
+          cp -r shots ../shots-out
+          git config user.name ci && git config user.email ci@users.noreply.github.com
+          git checkout --orphan shots && git rm -rfq . && cp ../shots-out/*.png . && git add ./*.png
+          git commit -qm "screenshots" && git push -qf origin shots

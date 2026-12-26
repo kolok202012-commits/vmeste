@@ -94,7 +94,7 @@ public final class MainActivity extends Activity {
     /** Фон плюс содержимое поверх него. */
     private LinearLayout screen() {
         FrameLayout root = new FrameLayout(this);
-        root.addView(new Aurora(this), new FrameLayout.LayoutParams(-1, -1));
+        root.addView(new Forest(this), new FrameLayout.LayoutParams(-1, -1));
         LinearLayout content = Ui.column(this);
         content.setFitsSystemWindows(true);
         root.addView(content, new FrameLayout.LayoutParams(-1, -1));
@@ -123,12 +123,6 @@ public final class MainActivity extends Activity {
                 .setGravity(Gravity.CENTER);
         Ui.button(p, "Войти через Яндекс", true,
                 () -> startActivityForResult(new Intent(this, LoginActivity.class), 1));
-        Ui.button(p, "Вставить токен вручную", false, () -> {
-            Sheet sheet = new Sheet(this, "OAuth-токен", false);
-            EditText e = sheet.input("Вставьте токен", 200);
-            sheet.button("Готово", true, () -> saveToken(e.getText().toString().trim()));
-            sheet.show();
-        });
         info = Ui.text(p, "", 14, Ui.PINK);
         info.setGravity(Gravity.CENTER);
         Ui.appearChildren(p);
@@ -212,7 +206,7 @@ public final class MainActivity extends Activity {
         name.setText(prefs.getString("name", ""));
         TextView create = Ui.button(hero, "Создать комнату", false,
                 () -> start(Crypto.newRoomCode(), name, true));
-        create.setBackground(Ui.ripple(Ui.round(this, 0xFF14101F, 30)));
+        create.setBackground(Ui.ripple(Ui.round(this, 0x66000000, 30)));
 
         LinearLayout join = Ui.card(p);
         Ui.bold(Ui.text(join, "Есть код от друга?", 19, Ui.TEXT));
@@ -540,7 +534,7 @@ public final class MainActivity extends Activity {
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(10), dp(10), dp(14), dp(10));
-            row.setBackground(Ui.ripple(Ui.round(this, now ? 0x558B5CF6 : Ui.CARD, 18)));
+            row.setBackground(Ui.ripple(Ui.round(this, now ? 0x5535C98A : Ui.CARD, 18)));
 
             ImageView art = new ImageView(this);
             art.setBackground(Ui.gradient(this, 12));

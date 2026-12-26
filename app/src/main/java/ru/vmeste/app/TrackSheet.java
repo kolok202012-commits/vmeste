@@ -42,7 +42,7 @@ final class TrackSheet {
             boolean on = picked.containsKey(id);
             h.check.setIcon(on ? IconButton.CHECK : IconButton.PLUS);
             h.check.setActiveColor(on);
-            h.card.setBackground(Ui.ripple(Ui.round(activity, on ? 0x558B5CF6 : 0x14FFFFFF, 16)));
+            h.card.setBackground(Ui.ripple(Ui.round(activity, on ? 0x5535C98A : 0x14FFFFFF, 16)));
             h.art.setImageDrawable(null);
             h.art.setTag(id);
             Covers.load(t.optString("cover"), 200, b -> {
@@ -74,7 +74,7 @@ final class TrackSheet {
             texts.setPadding(Ui.dp(activity, 12), 0, Ui.dp(activity, 6), 0);
             title = Ui.bold(line(texts, 16, Ui.TEXT));
             artist = line(texts, 14, Ui.DIM);
-            album = line(texts, 12, 0x88A9A3C8);
+            album = line(texts, 12, 0x99B7C6C1);
             card.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
             length = Ui.text(card, "", 13, Ui.DIM);
             check = new IconButton(activity, IconButton.PLUS, false, "Выбрать", () -> { });
