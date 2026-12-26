@@ -178,6 +178,11 @@ public final class App extends Application {
                         create.setDisable(false);
                         login.setDisable(false);
                         info.setText(why);
+                        Alert a = new Alert(Alert.AlertType.ERROR, why);
+                        a.initOwner(stage);
+                        a.setTitle("Не получилось войти");
+                        a.setHeaderText(null);
+                        a.show();
                     });
                 }
             });
@@ -786,8 +791,8 @@ public final class App extends Application {
             try {
                 T value = task.call();
                 Platform.runLater(() -> ok.accept(value));
-            } catch (Exception e) {
-                String why = e instanceof java.net.UnknownHostException || e instanceof java.net.SocketTimeoutException
+            } catch (Throwable e) {
+                String why = e instanceof java.io.IOException && !(e instanceof Cloud.Failure)
                         ? "Нет связи. Проверьте интернет или включите VPN" : String.valueOf(e.getMessage());
                 Platform.runLater(() -> failed.accept(why));
             }

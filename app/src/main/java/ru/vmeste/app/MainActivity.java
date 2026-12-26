@@ -141,11 +141,11 @@ public final class MainActivity extends Activity {
         EditText pass = Ui.input(card, "Пароль, от 8 символов", 64);
         nick.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        info = Ui.text(card, "", 14, Ui.CYAN);
+        info.setGravity(Gravity.CENTER);
         Ui.button(card, "Создать аккаунт", true, () -> signIn(true, nick, name, pass));
         Ui.button(card, "Войти", false, () -> signIn(false, nick, name, pass));
         Ui.text(card, "Пароль восстановить нельзя: запишите его.", 12, Ui.DIM);
-        info = Ui.text(p, "", 14, Ui.PINK);
-        info.setGravity(Gravity.CENTER);
         Ui.appearChildren(p);
     }
 
@@ -154,12 +154,15 @@ public final class MainActivity extends Activity {
         if (nick.startsWith("@")) nick = nick.substring(1);
         String name = nameField.getText().toString().trim(), pass = passField.getText().toString();
         if (create ? !Cloud.validNewName(nick) : !Cloud.validName(nick)) {
-            info.setText("Ник: от 5 до 20 знаков, латиница, цифры и _");
+            signInFailed("Ник: от 5 до 20 знаков, латиница, цифры и _");
         } else if (pass.length() < 8) {
-            info.setText("Пароль: не меньше 8 символов");
+            signInFailed("Пароль: не меньше 8 символов");
         } else if (!busy) {
             busy = true;
             info.setText(create ? "Создаём аккаунт…" : "Входим и загружаем переписку…");
+            android.view.inputmethod.InputMethodManager keyboard =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            keyboard.hideSoftInputFromWindow(passField.getWindowToken(), 0);
             String username = nick;
             io.execute(() -> {
                 try {
@@ -172,16 +175,24 @@ public final class MainActivity extends Activity {
                         InboxService.start(this);
                         render();
                     });
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     main.post(() -> {
                         busy = false;
-                        info.setText(e instanceof java.net.UnknownHostException
-                                || e instanceof java.net.SocketTimeoutException
+                        signInFailed(e instanceof java.io.IOException && !(e instanceof Cloud.Failure)
                                 ? "Нет связи с сервером. Проверьте интернет или включите VPN"
                                 : String.valueOf(e.getMessage()));
                     });
                 }
             });
+        }
+    }
+
+    /** Ошибку входа показываем окном: строчку внизу экрана легко не заметить. */
+    private void signInFailed(String why) {
+        info.setText(why);
+        if (!isFinishing()) {
+            new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("Не получилось войти").setMessage(why).setPositiveButton("Понятно", null).show();
         }
     }
 
