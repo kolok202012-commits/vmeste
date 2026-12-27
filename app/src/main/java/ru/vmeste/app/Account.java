@@ -24,14 +24,14 @@ public final class Account {
         return cloud;
     }
 
-    static void register(Context c, String username, String name, String password) throws Exception {
-        String[] keys = Cloud.keys(username, password);
-        finish(c, Cloud.register(username, keys[0]), keys[1], username, name);
+    static void register(Context c, String email, String username, String name, String password) throws Exception {
+        Cloud.Entry e = Cloud.create(email, username, password);
+        finish(c, e.session, e.vault, e.username, name);
     }
 
-    static void login(Context c, String username, String password) throws Exception {
-        String[] keys = Cloud.keys(username, password);
-        finish(c, Cloud.login(username, keys[0]), keys[1], username, "");
+    static void login(Context c, String login, String password) throws Exception {
+        Cloud.Entry e = Cloud.enterBy(login, password);
+        finish(c, e.session, e.vault, e.username, "");
     }
 
     /** Кладёт на сервер то, чего там не хватает, и забирает то, что там уже есть. */

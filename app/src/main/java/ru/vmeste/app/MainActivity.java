@@ -35,7 +35,7 @@ public final class MainActivity extends Activity {
     private String drawnQueue = "", drawnPeople = "", coverUri = null;
     private final Set<String> shown = new HashSet<>();
     private Social social;
-    private boolean busy;
+    private boolean busy, registering;
 
     private final Runnable clockTick = new Runnable() {
         @Override public void run() {
@@ -54,7 +54,8 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         PlayerService.listener = this::render;
-        screen = "";
+        // на экранах входа не стираем уже набранное
+        if (!screen.equals("account") && !screen.equals("register")) screen = "";
         render();
         main.post(clockTick);
         InboxService.listener = this::processPending;
@@ -77,12 +78,13 @@ public final class MainActivity extends Activity {
 
     private void render() {
         String want = room() != null ? "room" : !prefs.contains("token") ? "login"
-                : Account.signedIn(this) ? "lobby" : "account";
+                : Account.signedIn(this) ? "lobby" : registering ? "register" : "account";
         if (!want.equals(screen)) {
             screen = want;
             if (want.equals("room")) buildRoom();
             else if (want.equals("lobby")) buildLobby();
             else if (want.equals("account")) buildAccount();
+            else if (want.equals("register")) buildRegister();
             else buildLogin();
         }
         if (want.equals("room")) updateRoom();
@@ -128,63 +130,119 @@ public final class MainActivity extends Activity {
         Ui.appearChildren(p);
     }
 
-    /** Аккаунт «Вместе»: по нику вас находят друзья, по нику и паролю возвращаются чаты. */
+    /** Вход: почта или ник и пароль. */
     private void buildAccount() {
-        LinearLayout p = scroller(screen());
-        p.setGravity(Gravity.CENTER_VERTICAL);
-        Ui.bold(Ui.text(p, "Ваш профиль", 32, Ui.TEXT)).setGravity(Gravity.CENTER);
-        Ui.text(p, "Придумайте ник и пароль. Если уже есть аккаунт, введите их и нажмите «Войти».", 15, Ui.DIM)
-                .setGravity(Gravity.CENTER);
-        LinearLayout card = Ui.card(p);
+        LinearLayout card = accountCard("Вход", "По почте или нику");
+        EditText login = Ui.input(card, "Почта или ник", 80);
+        EditText pass = Ui.input(card, "Пароль", 64);
+        login.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        info = Ui.text(card, "", 14, Ui.CYAN);
+        info.setGravity(Gravity.CENTER);
+        Ui.button(card, "Войти", true, () -> {
+            String who = clean(login), password = pass.getText().toString();
+            if (who.isEmpty() || password.isEmpty()) signInFailed("Введите почту или ник и пароль");
+            else submit("Входим и загружаем переписку…", pass, () -> Account.login(this, who, password));
+        });
+        Ui.button(card, "Забыли пароль?", false, () -> resetPassword(clean(login)));
+        Ui.button(card, "Создать аккаунт", false, () -> {
+            registering = true;
+            render();
+        });
+    }
+
+    private void buildRegister() {
+        LinearLayout card = accountCard("Регистрация", "На почту придёт ссылка, если забудете пароль");
+        EditText email = Ui.input(card, "Почта", 80);
         EditText nick = Ui.input(card, "Ник: латиница, цифры, _", 20);
-        EditText name = Ui.input(card, "Имя (для нового аккаунта)", 24);
+        EditText name = Ui.input(card, "Имя", 24);
         EditText pass = Ui.input(card, "Пароль, от 8 символов", 64);
+        email.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         nick.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         info = Ui.text(card, "", 14, Ui.CYAN);
         info.setGravity(Gravity.CENTER);
-        Ui.button(card, "Создать аккаунт", true, () -> signIn(true, nick, name, pass));
-        Ui.button(card, "Войти", false, () -> signIn(false, nick, name, pass));
-        Ui.text(card, "Пароль восстановить нельзя: запишите его.", 12, Ui.DIM);
-        Ui.appearChildren(p);
+        Ui.button(card, "Зарегистрироваться", true, () -> {
+            String mail = clean(email), username = clean(nick), password = pass.getText().toString();
+            String title = name.getText().toString().trim();
+            if (!Cloud.validEmail(mail)) signInFailed("Проверьте адрес почты");
+            else if (!Cloud.validNewName(username)) signInFailed("Ник: от 5 до 20 знаков, латиница, цифры и _");
+            else if (password.length() < 8) signInFailed("Пароль: не меньше 8 символов");
+            else submit("Создаём аккаунт…", pass,
+                    () -> Account.register(this, mail, username, title, password));
+        });
+        Ui.button(card, "У меня уже есть аккаунт", false, () -> {
+            registering = false;
+            render();
+        });
     }
 
-    private void signIn(boolean create, EditText nickField, EditText nameField, EditText passField) {
-        String nick = nickField.getText().toString().trim().toLowerCase(Locale.ROOT);
-        if (nick.startsWith("@")) nick = nick.substring(1);
-        String name = nameField.getText().toString().trim(), pass = passField.getText().toString();
-        if (create ? !Cloud.validNewName(nick) : !Cloud.validName(nick)) {
-            signInFailed("Ник: от 5 до 20 знаков, латиница, цифры и _");
-        } else if (pass.length() < 8) {
-            signInFailed("Пароль: не меньше 8 символов");
-        } else if (!busy) {
-            busy = true;
-            info.setText(create ? "Создаём аккаунт…" : "Входим и загружаем переписку…");
-            android.view.inputmethod.InputMethodManager keyboard =
-                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            keyboard.hideSoftInputFromWindow(passField.getWindowToken(), 0);
-            String username = nick;
-            io.execute(() -> {
-                try {
-                    if (create) Account.register(this, username, name, pass);
-                    else Account.login(this, username, pass);
-                    main.post(() -> {
-                        busy = false;
-                        social = null;
-                        io.execute(this::loadIdentity);
-                        InboxService.start(this);
-                        render();
-                    });
-                } catch (Throwable e) {
-                    main.post(() -> {
-                        busy = false;
-                        signInFailed(e instanceof java.io.IOException && !(e instanceof Cloud.Failure)
-                                ? "Нет связи с сервером. Проверьте интернет или включите VPN"
-                                : String.valueOf(e.getMessage()));
-                    });
-                }
-            });
+    private LinearLayout accountCard(String title, String sub) {
+        LinearLayout p = scroller(screen());
+        p.setGravity(Gravity.CENTER_VERTICAL);
+        Ui.bold(Ui.text(p, title, 32, Ui.TEXT)).setGravity(Gravity.CENTER);
+        Ui.text(p, sub, 15, Ui.DIM).setGravity(Gravity.CENTER);
+        return Ui.card(p);
+    }
+
+    /** Почта и ник: без пробелов по краям, строчными и без @ в начале ника. */
+    private static String clean(EditText field) {
+        String s = field.getText().toString().trim().toLowerCase(Locale.ROOT);
+        return s.startsWith("@") ? s.substring(1) : s;
+    }
+
+    private interface Task {
+        void run() throws Exception;
+    }
+
+    private void submit(String waiting, EditText focused, Task task) {
+        android.view.inputmethod.InputMethodManager keyboard =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        keyboard.hideSoftInputFromWindow(focused.getWindowToken(), 0);
+        background(waiting, task, () -> {
+            registering = false;
+            social = null;
+            io.execute(this::loadIdentity);
+            InboxService.start(this);
+            render();
+        });
+    }
+
+    private void resetPassword(String login) {
+        if (login.isEmpty()) {
+            signInFailed("Введите почту или ник в поле выше и нажмите ещё раз");
+            return;
         }
+        background("Отправляем письмо…", () -> Cloud.reset(login), () -> {
+            info.setText("");
+            new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("Проверьте почту")
+                    .setMessage("Если такой аккаунт есть, мы отправили ссылку для нового пароля. "
+                            + "Загляните и в папку «Спам».")
+                    .setPositiveButton("Понятно", null).show();
+        });
+    }
+
+    private void background(String waiting, Task task, Runnable done) {
+        if (busy) return;
+        busy = true;
+        info.setText(waiting);
+        io.execute(() -> {
+            try {
+                task.run();
+                main.post(() -> {
+                    busy = false;
+                    done.run();
+                });
+            } catch (Throwable e) {
+                main.post(() -> {
+                    busy = false;
+                    signInFailed(e instanceof java.io.IOException && !(e instanceof Cloud.Failure)
+                            ? "Нет связи с сервером. Проверьте интернет или включите VPN"
+                            : String.valueOf(e.getMessage()));
+                });
+            }
+        });
     }
 
     /** Ошибку входа показываем окном: строчку внизу экрана легко не заметить. */
@@ -192,7 +250,7 @@ public final class MainActivity extends Activity {
         info.setText(why);
         if (!isFinishing()) {
             new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("Не получилось войти").setMessage(why).setPositiveButton("Понятно", null).show();
+                    .setTitle("Не получилось").setMessage(why).setPositiveButton("Понятно", null).show();
         }
     }
 

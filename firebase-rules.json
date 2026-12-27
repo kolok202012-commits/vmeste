@@ -7,6 +7,13 @@
         ".validate": "$name.matches(/^[a-z0-9_]{5,20}$/)"
       }
     },
+    "logins": {
+      "$name": {
+        ".read": true,
+        ".write": "auth != null && !data.exists() && root.child('usernames').child($name).val() === auth.uid",
+        ".validate": "newData.isString() && newData.val().length < 100"
+      }
+    },
     "profiles": {
       "$uid": {
         ".read": "auth != null",

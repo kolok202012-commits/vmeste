@@ -144,10 +144,11 @@ final class Store {
     // ---- вход ----
 
     /** Медленно: вызывать не в главном потоке. */
-    void signIn(boolean create, String username, String name, String password) throws Exception {
-        String[] keys = Cloud.keys(username, password);
-        Cloud session = create ? Cloud.register(username, keys[0]) : Cloud.login(username, keys[0]);
-        String vault = keys[1], saved = session.string("private/" + session.uid + "/keys");
+    void signIn(boolean create, String email, String login, String name, String password) throws Exception {
+        Cloud.Entry entry = create ? Cloud.create(email, login, password) : Cloud.enterBy(login, password);
+        Cloud session = entry.session;
+        String username = entry.username;
+        String vault = entry.vault, saved = session.string("private/" + session.uid + "/keys");
         String pub, priv;
         if (saved.isEmpty()) {
             me();

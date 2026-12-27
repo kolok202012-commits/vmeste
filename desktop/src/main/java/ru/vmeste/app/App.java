@@ -88,7 +88,7 @@ public final class App extends Application {
 
     private void route() {
         if (store.get("token").isEmpty()) yandexScreen();
-        else if (!store.signedIn()) accountScreen();
+        else if (!store.signedIn()) loginScreen("");
         else {
             store.start();
             mainScreen();
@@ -150,45 +150,93 @@ public final class App extends Application {
                 enter, info));
     }
 
-    private void accountScreen() {
-        TextField nick = field("Ник: латиница, цифры, _"), name = field("Имя (для нового аккаунта)");
-        PasswordField pass = new PasswordField();
-        pass.setPromptText("Пароль, от 8 символов");
+    private static String clean(TextField field) {
+        String s = field.getText().trim().toLowerCase(Locale.ROOT);
+        return s.startsWith("@") ? s.substring(1) : s;
+    }
+
+    private static PasswordField password(String prompt) {
+        PasswordField f = new PasswordField();
+        f.setPromptText(prompt);
+        return f;
+    }
+
+    private static Button wide(String text, String style) {
+        Button b = button(text, style, null);
+        b.setMaxWidth(Double.MAX_VALUE);
+        return b;
+    }
+
+    private void loginScreen(String prefill) {
+        TextField login = field("Почта или ник");
+        login.setText(prefill);
+        PasswordField pass = password("Пароль");
         Label info = label("Тот же аккаунт работает и на телефоне", "dim");
         info.setWrapText(true);
-        Button create = button("Создать аккаунт", "primary", null), login = button("Войти", "", null);
-        create.setMaxWidth(Double.MAX_VALUE);
-        login.setMaxWidth(Double.MAX_VALUE);
-        for (Button b : new Button[]{create, login}) {
-            b.setOnAction(e -> {
-                String user = nick.getText().trim().toLowerCase(Locale.ROOT).replace("@", "");
-                if (b == create ? !Cloud.validNewName(user) : !Cloud.validName(user)) {
-                    info.setText("Ник: от 5 до 20 знаков, латиница, цифры и _");
-                } else if (pass.getText().length() < 8) {
-                    info.setText("Пароль: не меньше 8 символов");
-                } else {
-                    create.setDisable(true);
-                    login.setDisable(true);
-                    info.setText("Подождите…");
-                    String password = pass.getText(), title = name.getText().trim();
-                    work(() -> {
-                        store.signIn(b == create, user, title, password);
-                        return null;
-                    }, x -> route(), why -> {
-                        create.setDisable(false);
-                        login.setDisable(false);
-                        info.setText(why);
-                        Alert a = new Alert(Alert.AlertType.ERROR, why);
-                        a.initOwner(stage);
-                        a.setTitle("Не получилось войти");
-                        a.setHeaderText(null);
-                        a.show();
-                    });
-                }
+        Button enter = wide("Войти", "primary"), forgot = wide("Забыли пароль?", ""),
+                register = wide("Создать аккаунт", "");
+        VBox card = dialogCard(label("Вход", "h1"), login, pass, enter, forgot, register, info);
+        enter.setDefaultButton(true);
+        enter.setOnAction(e -> {
+            String who = clean(login), secret = pass.getText();
+            if (who.isEmpty() || secret.isEmpty()) {
+                info.setText("Введите почту или ник и пароль");
+                return;
+            }
+            submit(card, info, () -> {
+                store.signIn(false, "", who, "", secret);
+                return null;
+            }, x -> route());
+        });
+        forgot.setOnAction(e -> {
+            String who = clean(login);
+            if (who.isEmpty()) {
+                info.setText("Введите почту или ник в поле выше и нажмите ещё раз");
+                return;
+            }
+            submit(card, info, () -> Cloud.reset(who), x -> {
+                card.setDisable(false);
+                info.setText("Если такой аккаунт есть, письмо со ссылкой отправлено. Загляните и в «Спам».");
             });
-        }
-        backdrop(dialogCard(label("Ваш профиль", "h1"), nick, name, pass, create, login, info,
-                label("Пароль восстановить нельзя: запишите его.", "dim")));
+        });
+        register.setOnAction(e -> registerScreen());
+        backdrop(card);
+    }
+
+    private void registerScreen() {
+        TextField email = field("Почта"), nick = field("Ник: латиница, цифры, _"), name = field("Имя");
+        PasswordField pass = password("Пароль, от 8 символов");
+        Label info = label("На почту придёт ссылка, если забудете пароль", "dim");
+        info.setWrapText(true);
+        Button create = wide("Зарегистрироваться", "primary"), back = wide("У меня уже есть аккаунт", "");
+        VBox card = dialogCard(label("Регистрация", "h1"), email, nick, name, pass, create, back, info);
+        create.setDefaultButton(true);
+        create.setOnAction(e -> {
+            String mail = clean(email), user = clean(nick), title = name.getText().trim(), secret = pass.getText();
+            if (!Cloud.validEmail(mail)) info.setText("Проверьте адрес почты");
+            else if (!Cloud.validNewName(user)) info.setText("Ник: от 5 до 20 знаков, латиница, цифры и _");
+            else if (secret.length() < 8) info.setText("Пароль: не меньше 8 символов");
+            else submit(card, info, () -> {
+                store.signIn(true, mail, user, title, secret);
+                return null;
+            }, x -> route());
+        });
+        back.setOnAction(e -> loginScreen(""));
+        backdrop(card);
+    }
+
+    private <T> void submit(VBox card, Label info, Callable<T> task, Done<T> ok) {
+        card.setDisable(true);
+        info.setText("Подождите…");
+        work(task, ok, why -> {
+            card.setDisable(false);
+            info.setText(why);
+            Alert a = new Alert(Alert.AlertType.ERROR, why);
+            a.initOwner(stage);
+            a.setTitle("Не получилось");
+            a.setHeaderText(null);
+            a.show();
+        });
     }
 
     private void mainScreen() {
@@ -922,7 +970,8 @@ public final class App extends Application {
         store.add(conv, "Маша", "1", false, "Маша", "", "Привет! Включишь тот трек?", 1000, 2, true);
         store.add(conv, "Маша", "2", true, "", "", "Уже добавляю", 2000, 2, true);
         List<Runnable> steps = new ArrayList<>();
-        steps.add(this::accountScreen);
+        steps.add(() -> loginScreen(""));
+        steps.add(this::registerScreen);
         steps.add(() -> {
             mainScreen();
             JSONArray tracks = new JSONArray();

@@ -76,16 +76,118 @@ public final class Cloud {
         return new String(c.doFinal(data, 12, data.length - 12), StandardCharsets.UTF_8);
     }
 
-    static Cloud register(String username, String authKey) throws Exception {
-        return enter(":signUp", username, authKey);
+    // ---- вход по почте или нику ----
+
+    private static final String EMAIL_TAKEN = "Эта почта уже зарегистрирована";
+    private static final String NAME_TAKEN = "Этот ник уже занят. Если он ваш, нажмите «Войти»";
+
+    /** Открытая сессия, ключ шифрования и ник. */
+    static final class Entry {
+        final Cloud session;
+        final String vault, username;
+        Entry(Cloud session, String vault, String username) {
+            this.session = session;
+            this.vault = vault;
+            this.username = username;
+        }
     }
 
+    static boolean validEmail(String email) {
+        return email.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+") && !email.endsWith("@vmeste.app");
+    }
+
+    /** Почта, к которой привязан ник; пусто, если такой привязки нет. Читается без входа. */
+    static String emailOf(String username) throws Exception {
+        if (!validName(username)) return "";
+        Object v = new JSONTokener(http("GET", db + "/logins/" + username + ".json", null, null, null)).nextValue();
+        return v instanceof String ? (String) v : "";
+    }
+
+    /** Новый аккаунт. Повторный вызов после обрыва связи доделывает начатое. */
+    static Entry create(String email, String username, String password) throws Exception {
+        if (!emailOf(username).isEmpty()) throw new Failure(400, NAME_TAKEN);
+        Cloud c;
+        try {
+            c = enter(":signUp", email, password);
+        } catch (Failure taken) {
+            if (!EMAIL_TAKEN.equals(taken.getMessage())) throw taken;
+            try {
+                c = enter(":signInWithPassword", email, password);
+            } catch (Failure wrong) {
+                throw taken;
+            }
+        }
+        JSONObject profile = c.object("profiles/" + c.uid);
+        if (profile != null && !username.equals(profile.optString("username"))) throw new Failure(400, EMAIL_TAKEN);
+        String owner = c.string("usernames/" + username);
+        if (owner.isEmpty()) c.put("usernames/" + username, c.uid);
+        else if (!owner.equals(c.uid)) throw new Failure(400, NAME_TAKEN);
+        String vault = c.vault();
+        c.put("logins/" + username, email);
+        return new Entry(c, vault, username);
+    }
+
+    /** login: почта или ник. Старые аккаунты без почты входят по нику, как раньше. */
+    static Entry enterBy(String login, String password) throws Exception {
+        String email = login, username = "";
+        if (login.indexOf('@') < 0) {
+            username = login;
+            Failure rules = null;
+            try {
+                email = emailOf(username);
+            } catch (Failure f) {
+                rules = f;
+                email = "";
+            }
+            if (email.isEmpty()) {
+                try {
+                    String[] keys = keys(username, password);
+                    return new Entry(login(username, keys[0]), keys[1], username);
+                } catch (Failure f) {
+                    throw rules != null ? rules : f;
+                }
+            }
+        }
+        Cloud c = enter(":signInWithPassword", email, password);
+        if (username.isEmpty()) {
+            JSONObject profile = c.object("profiles/" + c.uid);
+            if (profile == null) {
+                throw new Failure(400, "Регистрация не завершена: зарегистрируйтесь ещё раз с этой почтой");
+            }
+            username = profile.getString("username");
+        }
+        return new Entry(c, c.vault(), username);
+    }
+
+    /** Ключ шифрования переписки: случайный, лежит там, где его читает только владелец. */
+    private String vault() throws Exception {
+        String key = string("private/" + uid + "/vault");
+        if (key.isEmpty()) {
+            byte[] random = new byte[32];
+            new SecureRandom().nextBytes(random);
+            key = Base64.getEncoder().encodeToString(random);
+            put("private/" + uid + "/vault", key);
+        }
+        return key;
+    }
+
+    /** Письмо со ссылкой для нового пароля; возвращает адрес, куда оно ушло. */
+    static String reset(String login) throws Exception {
+        String email = login.indexOf('@') < 0 ? emailOf(login) : login;
+        if (email.isEmpty()) throw new Failure(400, "У этого ника нет привязанной почты");
+        http("POST", authUrl + ":sendOobCode?key=" + apiKey,
+                new JSONObject().put("requestType", "PASSWORD_RESET").put("email", email).toString(),
+                "application/json", null);
+        return email;
+    }
+
+    /** Старый вход: вместо почты ник, вместо пароля производный ключ. */
     static Cloud login(String username, String authKey) throws Exception {
-        return enter(":signInWithPassword", username, authKey);
+        return enter(":signInWithPassword", username + "@vmeste.app", authKey);
     }
 
-    private static Cloud enter(String method, String username, String authKey) throws Exception {
-        JSONObject body = new JSONObject().put("email", username + "@vmeste.app").put("password", authKey)
+    private static Cloud enter(String method, String email, String password) throws Exception {
+        JSONObject body = new JSONObject().put("email", email).put("password", password)
                 .put("returnSecureToken", true);
         JSONObject r = new JSONObject(http("POST", authUrl + method + "?key=" + apiKey,
                 body.toString(), "application/json", null));
@@ -168,6 +270,7 @@ public final class Cloud {
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
             c.setRequestMethod(method);
+            if (address.contains(":sendOobCode")) c.setRequestProperty("X-Firebase-Locale", "ru");
             if (override != null) c.setRequestProperty("X-HTTP-Method-Override", override);
             if (body != null) {
                 c.setDoOutput(true);
@@ -194,9 +297,10 @@ public final class Cloud {
     }
 
     private static String explain(String body, int code) {
-        if (body.contains("EMAIL_EXISTS")) return "Этот ник уже занят";
+        if (body.contains("EMAIL_EXISTS")) return EMAIL_TAKEN;
+        if (body.contains("INVALID_EMAIL")) return "Проверьте адрес почты";
         if (body.contains("INVALID_LOGIN_CREDENTIALS") || body.contains("INVALID_PASSWORD")
-                || body.contains("EMAIL_NOT_FOUND")) return "Неверный ник или пароль";
+                || body.contains("EMAIL_NOT_FOUND")) return "Неверный логин или пароль";
         if (body.contains("OPERATION_NOT_ALLOWED") || body.contains("CONFIGURATION_NOT_FOUND")) {
             return "В Firebase не включён вход по Email/Password";
         }
