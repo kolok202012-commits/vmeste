@@ -416,7 +416,7 @@ public final class MainActivity extends Activity {
 
         mini = new LinearLayout(this);
         mini.setGravity(Gravity.CENTER_VERTICAL);
-        mini.setBackground(Ui.round(this, 0xF0261F42, 20));
+        mini.setBackground(Ui.round(this, 0xF01D332D, 20));
         mini.setPadding(dp(16), dp(6), dp(8), dp(6));
         miniTitle = Ui.text(mini, "", 14, Ui.TEXT);
         miniTitle.setSingleLine(true);
@@ -579,17 +579,35 @@ public final class MainActivity extends Activity {
             String n = m.optString("name");
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView face = Ui.bold(Ui.text(row, n.isEmpty() ? "?" : n.substring(0, 1).toUpperCase(), 18, Ui.TEXT));
-            face.setGravity(Gravity.CENTER);
-            face.setBackground(Ui.gradient(this, 24));
-            face.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+            FrameLayout art = new FrameLayout(this);
+            art.setBackground(Ui.gradient(this, 24));
+            art.setClipToOutline(true);
+            TextView letter = new TextView(this);
+            letter.setText(n.isEmpty() ? "?" : n.substring(0, 1).toUpperCase());
+            letter.setTextSize(18);
+            letter.setTextColor(Ui.TEXT);
+            letter.setGravity(Gravity.CENTER);
+            art.addView(letter, new FrameLayout.LayoutParams(-1, -1));
+            ImageView face = new ImageView(this);
+            face.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            face.setImageBitmap(Pictures.face(this, m.optString("uid"), () -> {
+                // аватарка подгрузилась: перерисовываем список
+                drawnPeople = "";
+                Room now = room();
+                if (now != null && "room".equals(screen)) updatePeople(now);
+            }));
+            art.addView(face, new FrameLayout.LayoutParams(-1, -1));
+            row.addView(art, new LinearLayout.LayoutParams(dp(44), dp(44)));
             boolean talking = r.talking(m.optString("id"));
             TextView label = Ui.text(row, n + (talking ? " (говорит)" : ""), 16, talking ? Ui.CYAN : Ui.TEXT);
             label.setPadding(dp(14), 0, 0, 0);
-            row.setOnClickListener(v -> askFriend(m));
+            row.setOnClickListener(v -> {
+                if (m.optString("uid").isEmpty()) askFriend(m);
+                else ProfileSheet.show(this, m.optString("uid"), n, "");
+            });
             people.addView(row, Ui.params(this, -1, -2, 10));
         }
-        Ui.text(people, "Нажмите на человека, чтобы добавить в друзья", 12, Ui.DIM);
+        Ui.text(people, "Нажмите на человека, чтобы открыть профиль", 12, Ui.DIM);
     }
 
     private void updateQueue(Room r) {
