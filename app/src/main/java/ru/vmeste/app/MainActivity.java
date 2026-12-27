@@ -838,7 +838,11 @@ public final class MainActivity extends Activity {
         LinearLayout list = sheet.list();
         for (int i = 0; i < m.length(); i++) {
             JSONObject p = m.optJSONObject(i);
-            sheet.item(list, 0, p.optString("name"), p.optString("name"), "Добавить в друзья", () -> askFriend(p));
+            LinearLayout row = sheet.item(list, 0, p.optString("name"), p.optString("name"), "Открыть профиль", () -> {
+                if (p.optString("uid").isEmpty()) askFriend(p);
+                else ProfileSheet.show(this, p.optString("uid"), p.optString("name"), "");
+            });
+            Pictures.avatar((FrameLayout) row.getChildAt(0), p.optString("uid"));
         }
         sheet.show();
     }
@@ -933,6 +937,10 @@ public final class MainActivity extends Activity {
                     f.optString("username").isEmpty() ? "Добавьте заново по нику" : "@" + f.optString("username"), () -> {
                 Sheet one = new Sheet(this, f.optString("name"), false);
                 one.button("Написать", true, () -> write(f));
+                if (!f.optString("uid").isEmpty()) {
+                    one.button("Профиль", false,
+                            () -> ProfileSheet.show(this, f.optString("uid"), f.optString("name"), ""));
+                }
                 one.button("Удалить из друзей", false, () -> {
                     friends.remove(n);
                     prefs.edit().putString("friends", friends.toString()).apply();

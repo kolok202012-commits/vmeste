@@ -51,7 +51,8 @@ final class Session {
                         for (int i = 0; i < messages.length(); i++) {
                             JSONObject m = messages.optJSONObject(i);
                             store.add("r:" + code, "Комната " + code, m.optString("id"), me.equals(m.optString("from")),
-                                    m.optString("name"), m.optString("from"), m.optString("text"),
+                                    m.optString("name"), m.optString("uid").isEmpty() ? m.optString("from")
+                                            : m.optString("from") + "|" + m.optString("uid"), m.optString("text"),
                                     m.optLong("t"), 2, false);
                         }
                         changed.run();
@@ -60,7 +61,9 @@ final class Session {
                         JSONArray out = new JSONArray();
                         for (JSONObject m : store.messages("r:" + code)) {
                             try {
-                                out.put(new JSONObject().put("id", m.optString("id")).put("from", m.optString("sender"))
+                                String[] from = m.optString("sender").split("\\|", 2);
+                                out.put(new JSONObject().put("id", m.optString("id")).put("from", from[0])
+                                        .put("uid", from.length > 1 ? from[1] : "")
                                         .put("name", m.optString("name")).put("text", m.optString("text"))
                                         .put("t", m.optLong("t")));
                             } catch (JSONException ignored) { }

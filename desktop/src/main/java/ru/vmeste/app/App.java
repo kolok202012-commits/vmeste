@@ -422,8 +422,8 @@ public final class App extends Application {
             JSONObject m = r.members().optJSONObject(i);
             boolean talking = r.talking(m.optString("id"));
             Button b = button(m.optString("name") + (talking ? " (говорит)" : ""), talking ? "primary" : "",
-                    () -> askFriend(m));
-            b.setTooltip(new Tooltip("Добавить в друзья"));
+                    () -> showProfile(m.optString("uid"), m.optString("name"), ""));
+            b.setTooltip(new Tooltip("Открыть профиль"));
             people.getChildren().add(b);
         }
         HBox head = new HBox(12, label("Комната", "h1"), copy, button("Выйти из комнаты", "", this::leave));
@@ -562,16 +562,39 @@ public final class App extends Application {
         VBox list = new VBox(8);
         list.setPadding(new Insets(6));
         SimpleDateFormat when = new SimpleDateFormat("d MMM HH:mm", new Locale("ru"));
+        TextField input = field("Сообщение, затем Enter");
+        Button quote = button("", "", null);
+        quote.setMaxWidth(Double.MAX_VALUE);
+        quote.setAlignment(Pos.CENTER_LEFT);
+        quote.setMinWidth(0);
+        Runnable showQuote = () -> {
+            boolean on = conv.equals(quoteConv) && !quoteText.isEmpty();
+            quote.setVisible(on);
+            quote.setManaged(on);
+            quote.setText(on ? "✕  Ответ для " + quoteWho + ": " + Media.preview(quoteText).replace('\n', ' ') : "");
+        };
+        quote.setOnAction(e -> {
+            quoteText = "";
+            showQuote.run();
+        });
+        showQuote.run();
         for (JSONObject m : store.messages(conv)) {
             boolean mine = m.optBoolean("mine");
             String mark = mine && conv.startsWith("d:")
                     ? m.optInt("state") == 2 ? "  ✓✓" : m.optInt("state") == 1 ? "  ✓" : "  отправляется" : "";
             VBox bubble = new VBox(2);
             if (!mine && conv.startsWith("r:")) bubble.getChildren().add(label(m.optString("name"), "dim"));
-            Media media = Media.parse(m.optString("text"));
+            String[] parts = Media.split(m.optString("text"));
+            if (!parts[1].isEmpty()) {
+                Label cited = label(parts[0] + "\n" + parts[1], "dim");
+                cited.setStyle("-fx-background-color: rgba(0,0,0,0.3); -fx-background-radius: 10; -fx-padding: 4 10;");
+                cited.setWrapText(true);
+                bubble.getChildren().add(cited);
+            }
+            Media media = Media.parse(parts[2]);
             Node content;
             if (media == null) {
-                Label text = label(m.optString("text"), "");
+                Label text = label(parts[2], "");
                 text.setWrapText(true);
                 content = text;
             } else {
@@ -581,16 +604,34 @@ public final class App extends Application {
             bubble.getStyleClass().add("bubble");
             if (mine) bubble.getStyleClass().add("mine");
             bubble.setMaxWidth(440);
-            HBox line = new HBox(bubble);
-            line.setAlignment(mine ? Pos.CENTER_RIGHT : Pos.CENTER_LEFT);
+            replyGestures(bubble, () -> {
+                quoteConv = conv;
+                quoteWho = mine ? store.get("name") : m.optString("name");
+                quoteText = m.optString("text");
+                showQuote.run();
+                input.requestFocus();
+            });
+            HBox line = new HBox(8, bubble);
+            if (!mine) {
+                String[] from = m.optString("sender").split("\\|", 2);
+                String uid = friend != null ? friend.optString("uid") : from.length > 1 ? from[1] : "";
+                JSONObject person = new JSONObject();
+                try {
+                    person.put("name", m.optString("name")).put("uid", uid);
+                } catch (JSONException ignored) { }
+                Node face = avatar(person);
+                face.setStyle("-fx-cursor: hand;");
+                face.setOnMouseClicked(e -> showProfile(uid, m.optString("name"), conv));
+                line.getChildren().add(0, face);
+            }
+            line.setAlignment(mine ? Pos.BOTTOM_RIGHT : Pos.BOTTOM_LEFT);
             list.getChildren().add(line);
         }
         ScrollPane scroll = scroll(list);
         Platform.runLater(() -> scroll.setVvalue(1));
-        TextField input = field("Сообщение, затем Enter");
         HBox.setHgrow(input, Priority.ALWAYS);
         // отправляет готовое сообщение: обычный текст или метку файла
-        java.util.function.Predicate<String> deliver = text -> {
+        java.util.function.Predicate<String> raw = text -> {
             if (friend == null) {
                 if (session == null || !conv.equals("r:" + session.room.code)) return false;
                 session.room.say(text);
@@ -604,10 +645,17 @@ public final class App extends Application {
                 return false;
             }
         };
+        java.util.function.Predicate<String> deliver = text -> {
+            boolean answer = conv.equals(quoteConv) && !quoteText.isEmpty();
+            if (!raw.test(answer ? Media.reply(quoteWho, quoteText, text) : text)) return false;
+            quoteText = "";
+            showQuote.run();
+            return true;
+        };
         Runnable send = () -> {
             String text = input.getText().trim();
             if (text.isEmpty()) return;
-            if (text.length() > 1000) text = text.substring(0, 1000);
+            if (text.length() > 880) text = text.substring(0, 880);
             if (deliver.test(text)) input.clear();
         };
         input.setOnAction(e -> send.run());
@@ -631,7 +679,7 @@ public final class App extends Application {
         HBox line = new HBox(8, button("Фото", "", () -> sendFile(false, deliver::test)),
                 button("Видео", "", () -> sendFile(true, deliver::test)), sticker, input,
                 button("Отправить", "primary", send));
-        VBox box = new VBox(8, scroll, line);
+        VBox box = new VBox(8, scroll, quote, line);
         box.getStyleClass().add("glass");
         box.setPadding(new Insets(12));
         VBox.setVgrow(box, Priority.ALWAYS);
@@ -771,6 +819,8 @@ public final class App extends Application {
     }
 
     private ContextMenu friendMenu(JSONObject f) {
+        MenuItem profile = new MenuItem("Профиль");
+        profile.setOnAction(e -> showProfile(f.optString("uid"), f.optString("name"), ""));
         MenuItem write = new MenuItem("Написать"), invite = new MenuItem("Пригласить в комнату"),
                 remove = new MenuItem("Удалить из друзей");
         write.setOnAction(e -> openChat(conv(f), f.optString("name")));
@@ -787,7 +837,7 @@ public final class App extends Application {
             store.forget(f.optString("pub"));
             drawFriends();
         });
-        return new ContextMenu(write, invite, remove);
+        return new ContextMenu(profile, write, invite, remove);
     }
 
     private void findFriend() {
@@ -975,7 +1025,7 @@ public final class App extends Application {
         return p;
     }
 
-    private final Map<String, Image> avatars = new HashMap<>();
+    private final Map<String, javafx.beans.property.ObjectProperty<Image>> avatars = new HashMap<>();
 
     private Node avatar(JSONObject person) {
         String name = person.optString("name"), uid = person.optString("uid");
@@ -987,19 +1037,87 @@ public final class App extends Application {
         picture.setFitWidth(38);
         picture.setFitHeight(38);
         picture.setClip(new javafx.scene.shape.Circle(19, 19, 19));
-        picture.setImage(avatars.get(uid));
+        javafx.beans.property.ObjectProperty<Image> face = avatars.get(uid);
+        if (face == null) {
+            face = new javafx.beans.property.SimpleObjectProperty<>();
+            if (!demo && !uid.isEmpty()) {
+                avatars.put(uid, face);
+                javafx.beans.property.ObjectProperty<Image> target = face;
+                work(() -> store.cloud().object("profiles/" + uid),
+                        p -> target.set(p == null ? null : decode(p.optString("avatar"))),
+                        why -> avatars.remove(uid));
+            }
+        }
+        picture.imageProperty().bind(face);
         StackPane box = new StackPane(letter, picture);
         box.setMinSize(38, 38);
         box.setMaxSize(38, 38);
-        if (!demo && !uid.isEmpty() && !avatars.containsKey(uid)) {
-            avatars.put(uid, null);
-            work(() -> store.cloud().object("profiles/" + uid), p -> {
-                Image image = p == null ? null : decode(p.optString("avatar"));
-                avatars.put(uid, image);
-                picture.setImage(image);
-            }, why -> avatars.remove(uid));
-        }
         return box;
+    }
+
+    private void showProfile(String uid, String name, String currentConv) {
+        if (uid.isEmpty()) {
+            status.setText("Это старое сообщение, профиль недоступен");
+            return;
+        }
+        work(() -> store.cloud().object("profiles/" + uid), p -> {
+            if (p == null) {
+                status.setText("Профиль не найден");
+                return;
+            }
+            try {
+                p.put("uid", uid);
+            } catch (JSONException ignored) { }
+            ImageView view = new ImageView(decode(p.optString("avatar")));
+            view.setFitWidth(120);
+            view.setFitHeight(120);
+            view.setClip(new javafx.scene.shape.Circle(60, 60, 60));
+            StackPane frame = new StackPane(Look.icon(Look.PERSON, 52), view);
+            frame.setStyle("-fx-background-color: #2c6b52; -fx-background-radius: 60;");
+            frame.setMinSize(120, 120);
+            frame.setMaxSize(120, 120);
+            Label about = label(p.optString("about"), "dim");
+            about.setWrapText(true);
+            VBox box = new VBox(8, frame, label(p.optString("name"), "h2"), label("@" + p.optString("username"), "dim"), about);
+            box.setAlignment(Pos.CENTER);
+            box.setPrefWidth(320);
+
+            Dialog<ButtonType> dialog = new Dialog<>();
+            dialog.initOwner(stage);
+            dialog.setTitle("Профиль");
+            dialog.getDialogPane().getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
+            dialog.getDialogPane().setContent(box);
+            String pub = p.optString("pub");
+            boolean me = uid.equals(store.get("uid"));
+            boolean friend = Store.indexOf(store.list("friends"), pub) >= 0;
+            ButtonType add = new ButtonType("Добавить в друзья"), write = new ButtonType("Написать");
+            if (!me && !friend) dialog.getDialogPane().getButtonTypes().add(add);
+            if (friend && !conv(p).equals(currentConv)) dialog.getDialogPane().getButtonTypes().add(write);
+            dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+            ButtonType picked = dialog.showAndWait().orElse(ButtonType.CLOSE);
+            if (picked == add) askFriend(p);
+            else if (picked == write) openChat(conv(p), p.optString("name"));
+        }, why -> status.setText(why));
+    }
+
+    // ---- ответ на сообщение ----
+
+    private String quoteConv = "", quoteWho = "", quoteText = "";
+
+    /** Сдвиг пузыря мышью влево или пункт «Ответить» по правой кнопке. */
+    private void replyGestures(Node bubble, Runnable reply) {
+        double[] from = {0};
+        bubble.setOnMousePressed(e -> from[0] = e.getSceneX());
+        bubble.setOnMouseDragged(e -> bubble.setTranslateX(Math.max(-90, Math.min(0, e.getSceneX() - from[0]))));
+        bubble.setOnMouseReleased(e -> {
+            boolean far = bubble.getTranslateX() < -56;
+            bubble.setTranslateX(0);
+            if (far) reply.run();
+        });
+        MenuItem item = new MenuItem("Ответить");
+        item.setOnAction(e -> reply.run());
+        ContextMenu menu = new ContextMenu(item);
+        bubble.setOnContextMenuRequested(e -> menu.show(bubble, e.getScreenX(), e.getScreenY()));
     }
 
     private static Image decode(String base64) {
@@ -1147,7 +1265,7 @@ public final class App extends Application {
             }, why -> status.setText("Фото не загрузилось: " + why));
         }
         view.setOnMouseClicked(e -> {
-            if (view.getImage() == null) return;
+            if (view.getImage() == null || !e.isStillSincePress()) return;
             ImageView full = new ImageView(view.getImage());
             full.setPreserveRatio(true);
             StackPane pane = new StackPane(full);
@@ -1237,6 +1355,7 @@ public final class App extends Application {
         store.add(conv, "Маша", "1", false, "Маша", "", "Привет! Включишь тот трек?", 1000, 2, true);
         store.add(conv, "Маша", "2", true, "", "", "Уже добавляю", 2000, 2, true);
         store.add(conv, "Маша", "3", false, "Маша", "", Media.sticker("love"), 3000, 2, true);
+        store.add(conv, "Маша", "4", true, "", "", Media.reply("Маша", "Включишь тот трек?", "Да, сейчас"), 4000, 2, true);
         List<Runnable> steps = new ArrayList<>();
         steps.add(() -> loginScreen(""));
         steps.add(this::registerScreen);

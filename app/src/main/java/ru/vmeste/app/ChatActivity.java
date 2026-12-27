@@ -17,6 +17,10 @@ public final class ChatActivity extends Activity {
     private ChatStore store;
     private CursorAdapter adapter;
     private long newest;
+    private String friendUid = "";
+    private String quoteWho = "", quoteText = ""; // на что сейчас отвечаем
+    private TextView quoteBar;
+    private EditText field;
 
     static Intent intent(Context c, String conv, String title) {
         return new Intent(c, ChatActivity.class).putExtra("conv", conv).putExtra("title", title);
@@ -30,55 +34,114 @@ public final class ChatActivity extends Activity {
 
         LinearLayout page = Ui.column(this);
         page.setFitsSystemWindows(true);
-        TextView head = Ui.bold(Ui.text(page, name, 22, Ui.TEXT));
-        head.setPadding(Ui.dp(this, 20), Ui.dp(this, 16), Ui.dp(this, 20), Ui.dp(this, 12));
+        if (conv.startsWith("d:")) friendUid = friendUid();
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 10));
+        if (!friendUid.isEmpty()) {
+            FrameLayout art = new FrameLayout(this);
+            art.setBackground(Ui.gradient(this, 22));
+            art.setClipToOutline(true);
+            Pictures.avatar(art, friendUid);
+            head.addView(art, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
+            head.setOnClickListener(v -> ProfileSheet.show(this, friendUid, name, conv));
+        }
+        TextView title = new TextView(this);
+        title.setText(name);
+        title.setTextSize(22);
+        title.setTextColor(Ui.TEXT);
+        title.setPadding(Ui.dp(this, 12), 0, 0, 0);
+        head.addView(Ui.bold(title));
+        page.addView(head);
 
-        ListView list = new ListView(this);
+        ListView list = new SwipeList(this, this::replyTo);
         list.setStackFromBottom(true);
         list.setTranscriptMode(ListView.TRANSCRIPT_MODE_NORMAL);
         list.setDivider(null);
         list.setSelector(android.R.color.transparent);
         adapter = new CursorAdapter(this, null, false) {
             @Override public View newView(Context c, Cursor cursor, ViewGroup parent) {
-                LinearLayout row = Ui.column(c);
-                row.setPadding(Ui.dp(c, 12), Ui.dp(c, 4), Ui.dp(c, 12), Ui.dp(c, 4));
-                TextView v = new TextView(c);
-                v.setTextSize(16);
-                v.setTextColor(Ui.TEXT);
-                v.setPadding(Ui.dp(c, 14), Ui.dp(c, 8), Ui.dp(c, 14), Ui.dp(c, 8));
-                v.setMaxWidth(Ui.dp(c, 280));
-                row.addView(v, new LinearLayout.LayoutParams(-2, -2));
-                ImageView image = new ImageView(c);
-                image.setAdjustViewBounds(true);
-                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                row.addView(image, 0, new LinearLayout.LayoutParams(-2, -2));
+                LinearLayout row = new LinearLayout(c);
+                row.setPadding(Ui.dp(c, 10), Ui.dp(c, 4), Ui.dp(c, 10), Ui.dp(c, 4));
+                Bubble b = new Bubble();
+                b.art = new FrameLayout(c);
+                b.art.setBackground(Ui.gradient(c, 18));
+                b.art.setClipToOutline(true);
+                b.letter = new TextView(c);
+                b.letter.setTextColor(Ui.TEXT);
+                b.letter.setGravity(Gravity.CENTER);
+                b.art.addView(b.letter, new FrameLayout.LayoutParams(-1, -1));
+                b.face = new ImageView(c);
+                b.face.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                b.art.addView(b.face, new FrameLayout.LayoutParams(-1, -1));
+                LinearLayout.LayoutParams art = new LinearLayout.LayoutParams(Ui.dp(c, 36), Ui.dp(c, 36));
+                art.rightMargin = Ui.dp(c, 8);
+                row.addView(b.art, art);
+                LinearLayout column = Ui.column(c);
+                b.quote = new TextView(c);
+                b.quote.setTextSize(13);
+                b.quote.setTextColor(Ui.DIM);
+                b.quote.setMaxLines(2);
+                b.quote.setMaxWidth(Ui.dp(c, 260));
+                b.quote.setPadding(Ui.dp(c, 10), Ui.dp(c, 4), Ui.dp(c, 10), Ui.dp(c, 4));
+                b.quote.setBackground(Ui.round(c, 0x66000000, 10));
+                column.addView(b.quote, new LinearLayout.LayoutParams(-2, -2));
+                b.image = new ImageView(c);
+                b.image.setAdjustViewBounds(true);
+                b.image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                column.addView(b.image, new LinearLayout.LayoutParams(-2, -2));
+                b.text = new TextView(c);
+                b.text.setTextSize(16);
+                b.text.setTextColor(Ui.TEXT);
+                b.text.setPadding(Ui.dp(c, 14), Ui.dp(c, 8), Ui.dp(c, 14), Ui.dp(c, 8));
+                b.text.setMaxWidth(Ui.dp(c, 270));
+                column.addView(b.text, new LinearLayout.LayoutParams(-2, -2));
+                row.addView(column, new LinearLayout.LayoutParams(-2, -2));
+                row.setTag(b);
                 return row;
             }
 
             @Override public void bindView(View view, Context c, Cursor m) {
+                Bubble b = (Bubble) view.getTag();
                 boolean mine = m.getInt(1) == 1;
                 String mark = mine && conv.startsWith("d:")
                         ? (m.getInt(5) == ChatStore.DELIVERED ? "  ✓✓" : m.getInt(5) == ChatStore.SENT ? "  ✓" : "  отправляется")
                         : "";
                 String when = new SimpleDateFormat("d MMM HH:mm", new Locale("ru")).format(new Date(m.getLong(4)));
-                String who = mine ? "" : m.getString(2) + "\n";
-                Media media = Media.parse(m.getString(3));
-                String body = media == null ? m.getString(3) : media.kind == 's' ? ""
-                        : media.kind == 'v' ? "▶  Видео: нажмите, чтобы смотреть" : "";
+                String who = mine || conv.startsWith("d:") ? "" : m.getString(2) + "\n";
+                String[] parts = Media.split(m.getString(3));
+                Media media = Media.parse(parts[2]);
+                String body = media == null ? parts[2] : media.kind == 'v' ? "▶  Видео: нажмите, чтобы смотреть" : "";
                 SpannableString text = new SpannableString(who + body + (body.isEmpty() ? "" : "\n") + when + mark);
                 text.setSpan(new ForegroundColorSpan(Ui.CYAN), 0, who.length(), 0);
                 int tail = text.length() - when.length() - mark.length();
                 text.setSpan(new ForegroundColorSpan(0xAAFFFFFF), tail, text.length(), 0);
                 text.setSpan(new RelativeSizeSpan(0.7f), tail, text.length(), 0);
                 LinearLayout row = (LinearLayout) view;
-                row.setGravity(mine ? Gravity.END : Gravity.START);
-                TextView v = (TextView) row.getChildAt(1);
-                bindMedia((ImageView) row.getChildAt(0), v, media);
-                v.setText(text);
-                v.setBackground(mine ? Ui.gradient(c, 18) : Ui.round(c, 0x3DFFFFFF, 18));
+                row.setGravity((mine ? Gravity.END : Gravity.START) | Gravity.BOTTOM);
+                b.quote.setVisibility(parts[1].isEmpty() ? View.GONE : View.VISIBLE);
+                b.quote.setText(parts[0] + "\n" + parts[1]);
+                bindMedia(b.image, b.text, media);
+                b.text.setText(text);
+                b.text.setBackground(mine ? Ui.gradient(c, 18) : Ui.round(c, 0x3DFFFFFF, 18));
+
+                b.art.setVisibility(mine ? View.GONE : View.VISIBLE);
+                if (!mine) {
+                    String[] from = m.getString(7).split("\\|", 2);
+                    String uid = conv.startsWith("d:") ? friendUid : from.length > 1 ? from[1] : "";
+                    String sender = m.getString(2);
+                    b.letter.setText(sender.isEmpty() ? "?" : sender.substring(0, 1).toUpperCase());
+                    b.face.setImageBitmap(Pictures.face(c, uid, () -> notifyDataSetChanged()));
+                    b.art.setContentDescription("Профиль: " + sender);
+                    b.art.setOnClickListener(v -> {
+                        if (uid.isEmpty()) toast("Это старое сообщение, профиль недоступен");
+                        else ProfileSheet.show(ChatActivity.this, uid, sender, conv);
+                    });
+                }
                 // выезжают только свежие сообщения, а не вся история при прокрутке
                 row.animate().cancel();
                 row.setAlpha(1f);
+                row.setTranslationX(0f);
                 row.setTranslationY(0f);
                 if (m.getLong(4) > newest) {
                     newest = m.getLong(4);
@@ -89,10 +152,19 @@ public final class ChatActivity extends Activity {
         list.setAdapter(adapter);
         page.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
 
+        quoteBar = Ui.text(page, "", 14, Ui.TEXT);
+        quoteBar.setMaxLines(2);
+        quoteBar.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        quoteBar.setBackground(Ui.round(this, 0x66000000, 12));
+        quoteBar.setVisibility(View.GONE);
+        quoteBar.setContentDescription("Отменить ответ");
+        quoteBar.setOnClickListener(v -> clearQuote());
+
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 10));
-        EditText input = Ui.input(row, "Сообщение", 1000);
+        EditText input = Ui.input(row, "Сообщение", 880);
+        field = input;
         input.setSingleLine(false);
         input.setMaxLines(4);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -109,6 +181,41 @@ public final class ChatActivity extends Activity {
         root.addView(new Forest(this), new android.widget.FrameLayout.LayoutParams(-1, -1));
         root.addView(page, new android.widget.FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
+    }
+
+    private static final class Bubble {
+        FrameLayout art;
+        ImageView face, image;
+        TextView letter, quote, text;
+    }
+
+    private String friendUid() {
+        org.json.JSONArray friends = Friends.list(getSharedPreferences("app", MODE_PRIVATE), "friends");
+        for (int i = 0; i < friends.length(); i++) {
+            org.json.JSONObject f = friends.optJSONObject(i);
+            try {
+                if (conv.equals("d:" + Social.idOf(f.optString("pub")))) return f.optString("uid");
+            } catch (java.security.GeneralSecurityException ignored) { }
+        }
+        return "";
+    }
+
+    private void replyTo(int position) {
+        Cursor m = adapter.getCursor();
+        if (m == null || !m.moveToPosition(position)) return;
+        quoteWho = m.getInt(1) == 1
+                ? getSharedPreferences("app", MODE_PRIVATE).getString("name", "Я") : m.getString(2);
+        quoteText = m.getString(3);
+        quoteBar.setText("Ответ для " + quoteWho + " (нажмите, чтобы отменить)\n" + Media.preview(quoteText));
+        quoteBar.setVisibility(View.VISIBLE);
+        field.requestFocus();
+        ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                .showSoftInput(field, 0);
+    }
+
+    private void clearQuote() {
+        quoteText = "";
+        quoteBar.setVisibility(View.GONE);
     }
 
     private void bindMedia(ImageView image, TextView text, Media media) {
@@ -214,7 +321,13 @@ public final class ChatActivity extends Activity {
         }).start();
     }
 
-    private boolean send(String text) {
+    private boolean send(String body) {
+        boolean sent = deliver(quoteText.isEmpty() ? body : Media.reply(quoteWho, quoteText, body));
+        if (sent) clearQuote();
+        return sent;
+    }
+
+    private boolean deliver(String text) {
         if (conv.startsWith("d:")) {
             store.add(conv, name, UUID.randomUUID().toString(), true, "", "", text,
                     System.currentTimeMillis(), ChatStore.QUEUED);

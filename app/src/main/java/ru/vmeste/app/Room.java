@@ -156,7 +156,7 @@ public final class Room implements Mqtt.Listener {
                     if (text.isEmpty()) return;
                     if (text.length() > 1000) text = text.substring(0, 1000);
                     JSONArray one = new JSONArray().put(new JSONObject().put("id", c.getString("id"))
-                            .put("from", c.optString("from")).put("name", c.optString("name"))
+                            .put("from", c.optString("from")).put("uid", c.optString("uid")).put("name", c.optString("name"))
                             .put("text", text).put("t", now));
                     publish("/state", new JSONObject().put("messages", one));
                     listener.onChat(one);

@@ -119,7 +119,9 @@ public final class ChatStore extends SQLiteOpenHelper {
         JSONArray out = new JSONArray();
         try (Cursor c = messages(conv)) {
             while (c.moveToNext()) {
-                out.put(new JSONObject().put("id", c.getString(6)).put("from", c.getString(7)).put("name", c.getString(2))
+                String[] from = c.getString(7).split("\\|", 2); // "кто|аккаунт"
+                out.put(new JSONObject().put("id", c.getString(6)).put("from", from[0])
+                        .put("uid", from.length > 1 ? from[1] : "").put("name", c.getString(2))
                         .put("text", c.getString(3)).put("t", c.getLong(4)));
             }
         } catch (JSONException ignored) { }

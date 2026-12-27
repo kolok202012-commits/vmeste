@@ -36,8 +36,28 @@ final class Media {
         return new Media(kind, p[0], p[1]);
     }
 
+    private static final char REPLY = '\u2064'; // тоже невидимый
+
+    /** Сообщение с цитатой того, на что отвечают. */
+    static String reply(String who, String quoted, String body) {
+        String snippet = preview(quoted).replace('\n', ' ').replace(REPLY, ' ');
+        if (snippet.length() > 80) snippet = snippet.substring(0, 80) + "…";
+        if (who.length() > 24) who = who.substring(0, 24);
+        return REPLY + who.replace(REPLY, ' ') + REPLY + snippet + REPLY + body;
+    }
+
+    /** {чьё сообщение цитируют, цитата, сам текст}; без ответа первые два пустые. */
+    static String[] split(String text) {
+        if (!text.isEmpty() && text.charAt(0) == REPLY) {
+            String[] p = text.substring(1).split(String.valueOf(REPLY), 3);
+            if (p.length == 3) return p;
+        }
+        return new String[]{"", "", text};
+    }
+
     /** Подпись для списка чатов и уведомлений. */
     static String preview(String text) {
+        text = split(text)[2];
         Media m = parse(text);
         if (m == null) return text;
         return m.kind == 's' ? "Стикер" : m.kind == 'p' ? "Фото" : "Видео";

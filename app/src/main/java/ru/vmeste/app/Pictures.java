@@ -119,6 +119,30 @@ final class Pictures {
         return null;
     }
 
+    private static final Map<String, Long> asked = new ConcurrentHashMap<>();
+
+    /** Аватарка для переписки или null; ready вызовется, когда она подгрузится. */
+    static Bitmap face(Context c, String uid, Runnable ready) {
+        if (uid.isEmpty()) return null;
+        Long last = asked.get(uid);
+        if (last == null || System.currentTimeMillis() - last > 60000) {
+            asked.put(uid, System.currentTimeMillis());
+            Context app = c.getApplicationContext();
+            io.execute(() -> {
+                try {
+                    Cloud cloud = Account.cloud(app);
+                    JSONObject p = cloud == null ? null : cloud.object("profiles/" + uid);
+                    if (p == null) return;
+                    Bitmap b = decode(p.optString("avatar")), old = avatars.get(uid);
+                    if (b == null) avatars.remove(uid);
+                    else avatars.put(uid, b);
+                    if (b == null ? old != null : !b.sameAs(old)) main.post(ready);
+                } catch (Exception ignored) { }
+            });
+        }
+        return avatars.get(uid);
+    }
+
     /** Кладёт аватарку человека поверх буквы в квадратик списка. */
     static void avatar(FrameLayout art, String uid) {
         if (uid.isEmpty()) return;

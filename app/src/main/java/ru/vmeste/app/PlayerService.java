@@ -237,11 +237,12 @@ public final class PlayerService extends Service {
             JSONObject m = messages.optJSONObject(i);
             boolean mine = myId.equals(m.optString("from"));
             boolean added = store.add(conv, "Комната " + code, m.optString("id"), mine, m.optString("name"),
-                    m.optString("from"), m.optString("text"), m.optLong("t"), ChatStore.DELIVERED);
+                    m.optString("uid").isEmpty() ? m.optString("from") : m.optString("from") + "|" + m.optString("uid"),
+                    m.optString("text"), m.optLong("t"), ChatStore.DELIVERED);
             // о старой переписке не напоминаем
             if (added && !mine && !conv.equals(ChatStore.open) && clock.now() - m.optLong("t") < 60000) {
                 InboxService.notifyMessage(this, conv, "Комната " + code,
-                        m.optString("name") + ": " + m.optString("text"));
+                        m.optString("name") + ": " + Media.preview(m.optString("text")));
             }
         }
     }
