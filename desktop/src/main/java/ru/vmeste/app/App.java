@@ -65,6 +65,7 @@ public final class App extends Application {
         Scene scene = new Scene(root, 1280, 780);
         scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
         stage.setTitle("Вместе");
+        stage.getIcons().add(new Image(getClass().getResourceAsStream("/icon.png")));
         stage.setMinWidth(1100);
         stage.setMinHeight(680);
         stage.setScene(scene);

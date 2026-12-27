@@ -18,7 +18,7 @@ jobs:
       - run: gradle -p desktop libs --no-daemon
       - name: Package
         run: >
-          jpackage --type app-image --name Vmeste --input desktop/build/libs-all --main-jar vmeste.jar
+          jpackage --type app-image --name Vmeste --icon desktop/icon/vmeste.ico --input desktop/build/libs-all --main-jar vmeste.jar
           --main-class ru.vmeste.app.Launcher --dest out --java-options "-Dfile.encoding=UTF-8"
           --add-modules java.base,java.desktop,java.logging,java.xml,java.naming,java.scripting,java.net.http,java.prefs,jdk.crypto.ec,jdk.crypto.cryptoki,jdk.unsupported,jdk.unsupported.desktop,jdk.jsobject,jdk.xml.dom,jdk.charsets,jdk.localedata
       - name: Screenshots

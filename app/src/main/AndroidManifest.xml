@@ -14,7 +14,7 @@
 
     <application
         android:allowBackup="false"
-        android:icon="@drawable/ic_note"
+        android:icon="@mipmap/ic_app"
         android:label="Вместе"
         android:theme="@style/App">
 
