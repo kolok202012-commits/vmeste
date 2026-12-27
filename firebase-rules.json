@@ -10,8 +10,15 @@
     "logins": {
       "$name": {
         ".read": true,
-        ".write": "auth != null && !data.exists() && root.child('usernames').child($name).val() === auth.uid",
+        ".write": "auth != null && ((!data.exists() && root.child('usernames').child($name).val() === auth.uid) || (data.val() === auth.token.email && !newData.exists()))",
         ".validate": "newData.isString() && newData.val().length < 100"
+      }
+    },
+    "media": {
+      "$id": {
+        ".read": "auth != null",
+        ".write": "auth != null && !data.exists()",
+        ".validate": "newData.isString() && newData.val().length < 12000000"
       }
     },
     "profiles": {

@@ -57,23 +57,72 @@ public final class Cloud {
     }
 
     static String seal(String vaultKey, String text) throws GeneralSecurityException {
+        return sealData(vaultKey, text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    static String open(String vaultKey, String sealed) throws GeneralSecurityException {
+        return new String(openData(vaultKey, sealed), StandardCharsets.UTF_8);
+    }
+
+    static String sealData(String vaultKey, byte[] data) throws GeneralSecurityException {
         byte[] iv = new byte[12];
         new SecureRandom().nextBytes(iv);
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
         c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(Base64.getDecoder().decode(vaultKey), "AES"),
                 new GCMParameterSpec(128, iv));
-        byte[] enc = c.doFinal(text.getBytes(StandardCharsets.UTF_8));
+        byte[] enc = c.doFinal(data);
         byte[] out = Arrays.copyOf(iv, 12 + enc.length);
         System.arraycopy(enc, 0, out, 12, enc.length);
         return Base64.getEncoder().encodeToString(out);
     }
 
-    static String open(String vaultKey, String sealed) throws GeneralSecurityException {
+    static byte[] openData(String vaultKey, String sealed) throws GeneralSecurityException {
         byte[] data = Base64.getDecoder().decode(sealed);
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
         c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(Base64.getDecoder().decode(vaultKey), "AES"),
                 new GCMParameterSpec(128, data, 0, 12));
-        return new String(c.doFinal(data, 12, data.length - 12), StandardCharsets.UTF_8);
+        return c.doFinal(data, 12, data.length - 12);
+    }
+
+    // ---- профиль ----
+
+    /** Большая запись: сервер не присылает её обратно. */
+    void putBig(String path, String value) throws Exception {
+        http("PUT", url(path) + "&print=silent", JSONObject.quote(value), "application/json", null);
+    }
+
+    /**
+     * Меняет имя, юзернейм, «о себе» и аватарку (base64 маленького JPEG, пусто: без неё).
+     * Возвращает сохранённый профиль.
+     */
+    JSONObject updateProfile(String name, String username, String about, String avatar) throws Exception {
+        JSONObject profile = object("profiles/" + uid);
+        if (profile == null) throw new Failure(400, "Профиль не найден");
+        String old = profile.getString("username"), email = "";
+        if (!username.equals(old)) {
+            if (!validNewName(username)) throw new Failure(400, "Юзернейм: от 5 до 20 знаков, латиница, цифры и _");
+            email = emailOf(old);
+            if (email.isEmpty()) {
+                throw new Failure(400, "У старого аккаунта без почты юзернейм менять нельзя: по нему вы входите");
+            }
+            String owner = string("usernames/" + username), taken = emailOf(username);
+            if (!owner.isEmpty() && !owner.equals(uid) || !taken.isEmpty() && !taken.equals(email)) {
+                throw new Failure(400, "Этот юзернейм уже занят");
+            }
+            if (owner.isEmpty()) put("usernames/" + username, uid);
+            if (taken.isEmpty()) put("logins/" + username, email);
+        }
+        profile.put("username", username).put("name", name.isEmpty() ? username : name)
+                .put("about", about).put("avatar", avatar);
+        put("profiles/" + uid, profile);
+        if (!username.equals(old)) {
+            // освобождаем прежний юзернейм
+            try {
+                delete("logins/" + old);
+                delete("usernames/" + old);
+            } catch (Failure ignored) { }
+        }
+        return profile;
     }
 
     // ---- вход по почте или нику ----

@@ -335,8 +335,28 @@ final class Store {
         net.schedule(() -> tick(mine), 1, TimeUnit.SECONDS);
     }
 
+    private void refreshFriends() {
+        try {
+            JSONArray friends = list("friends");
+            String before = friends.toString();
+            for (int i = 0; i < friends.length(); i++) {
+                JSONObject f = friends.getJSONObject(i);
+                JSONObject profile = f.optString("uid").isEmpty() ? null : cloud().object("profiles/" + f.optString("uid"));
+                if (profile == null) continue;
+                for (String k : new String[]{"name", "username"}) {
+                    if (!profile.optString(k).isEmpty()) f.put(k, profile.optString(k));
+                }
+            }
+            if (!friends.toString().equals(before) && before.equals(list("friends").toString())) {
+                set("friends", friends.toString());
+                events.changed();
+            }
+        } catch (Exception ignored) { }
+    }
+
     private void tick(int mine) {
         if (mine != generation) return;
+        refreshFriends();
         flushNow();
         net.schedule(() -> tick(mine), 60, TimeUnit.SECONDS);
     }

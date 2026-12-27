@@ -61,6 +61,7 @@ public final class MainActivity extends Activity {
         InboxService.listener = this::processPending;
         InboxService.visible++;
         if (prefs.contains("token") && Account.signedIn(this)) InboxService.start(this);
+        io.execute(() -> Account.refreshFriends(this));
         processPending();
     }
 
@@ -266,6 +267,7 @@ public final class MainActivity extends Activity {
         head.addView(new Equalizer(this, true), new LinearLayout.LayoutParams(dp(32), dp(26)));
         p.addView(head);
         Ui.text(p, "@" + Account.username(this), 15, Ui.CYAN);
+        Ui.button(p, "Мой профиль", false, () -> startActivity(new Intent(this, ProfileActivity.class)));
 
         LinearLayout hero = Ui.card(p);
         hero.setBackground(Ui.gradient(this, 22));
@@ -927,7 +929,7 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < friends.length(); i++) {
             JSONObject f = friends.optJSONObject(i);
             int n = i;
-            sheet.item(list, 0, f.optString("name"), f.optString("name"),
+            LinearLayout row = sheet.item(list, 0, f.optString("name"), f.optString("name"),
                     f.optString("username").isEmpty() ? "Добавьте заново по нику" : "@" + f.optString("username"), () -> {
                 Sheet one = new Sheet(this, f.optString("name"), false);
                 one.button("Написать", true, () -> write(f));
@@ -938,6 +940,7 @@ public final class MainActivity extends Activity {
                 });
                 one.show();
             });
+            Pictures.avatar((FrameLayout) row.getChildAt(0), f.optString("uid"));
         }
         sheet.show();
     }
@@ -962,7 +965,7 @@ public final class MainActivity extends Activity {
             while (c.moveToNext()) {
                 String conv = c.getString(0), title = c.getString(1);
                 int unread = c.getInt(4);
-                sheet.item(list, 0, title, title + (unread > 0 ? "  • " + unread : ""), c.getString(2),
+                sheet.item(list, 0, title, title + (unread > 0 ? "  • " + unread : ""), Media.preview(c.getString(2)),
                         () -> startActivity(ChatActivity.intent(this, conv, title)));
             }
         }

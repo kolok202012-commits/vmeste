@@ -48,7 +48,7 @@ public final class InboxService extends Service {
         PendingIntent open = PendingIntent.getActivity(c, conv.hashCode(), ChatActivity.intent(c, conv, title),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         nm.notify(conv.hashCode(), new Notification.Builder(c, "msg").setSmallIcon(R.drawable.ic_note)
-                .setContentTitle(title).setContentText(text).setContentIntent(open).setAutoCancel(true).build());
+                .setContentTitle(title).setContentText(Media.preview(text)).setContentIntent(open).setAutoCancel(true).build());
     }
 
     private SharedPreferences prefs() {

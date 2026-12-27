@@ -125,7 +125,7 @@ final class Sheet {
         return l;
     }
 
-    void item(LinearLayout list, int icon, String letter, String title, String sub, Runnable click) {
+    LinearLayout item(LinearLayout list, int icon, String letter, String title, String sub, Runnable click) {
         LinearLayout r = row(list, icon, letter, title, sub);
         r.setOnClickListener(v -> {
             close();
@@ -133,5 +133,6 @@ final class Sheet {
         });
         Ui.springy(r);
         Ui.appear(r, list.getChildCount() - 1);
+        return r;
     }
 }

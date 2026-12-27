@@ -19,6 +19,7 @@ final class Look {
     static final String NEXT = "M5 4l11 8-11 8zm12 0h3v16h-3z";
     static final String PREV = "M19 4L8 12l11 8zM4 4h3v16H4z";
     static final String MIC = "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 5 5.9V20H8v2h8v-2h-3v-3.1a6 6 0 0 0 5-5.9h-2a4 4 0 0 1-8 0z";
+    static final String PERSON = "M12 3a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM3 21c0-4 4-6 9-6s9 2 9 6z";
     static final String PLUS = "M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z";
 
     static SVGPath icon(String path, double size) {

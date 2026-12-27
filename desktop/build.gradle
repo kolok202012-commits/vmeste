@@ -20,7 +20,7 @@ sourceSets.main.java {
     // общий с телефоном код: комнаты, аккаунты, Яндекс Музыка
     srcDir "../app/src/main/java"
     include "**/Adpcm.java", "**/Clock.java", "**/Cloud.java", "**/Crypto.java", "**/Mixer.java",
-            "**/Mqtt.java", "**/Push.java", "**/Room.java", "**/Social.java", "**/Yandex.java",
+            "**/Mqtt.java", "**/Media.java", "**/Push.java", "**/Room.java", "**/Social.java", "**/Yandex.java",
             "**/Launcher.java", "**/App.java", "**/Store.java", "**/Session.java", "**/PcVoice.java", "**/Look.java"
 }
 

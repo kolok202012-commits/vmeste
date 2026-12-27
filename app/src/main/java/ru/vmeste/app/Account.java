@@ -83,6 +83,35 @@ public final class Account {
         synchronized (Account.class) { cloud = session; }
     }
 
+    /** Друзья могли сменить имя или юзернейм: обновляет их у себя. */
+    static void refreshFriends(Context c) {
+        try {
+            Cloud session = cloud(c);
+            if (session == null) return;
+            SharedPreferences p = prefs(c);
+            String before = p.getString("friends", "[]");
+            JSONArray friends = new JSONArray(before);
+            boolean changed = false;
+            for (int i = 0; i < friends.length(); i++) {
+                JSONObject f = friends.getJSONObject(i);
+                if (f.optString("uid").isEmpty()) continue;
+                JSONObject profile = session.object("profiles/" + f.optString("uid"));
+                if (profile == null) continue;
+                for (String k : new String[]{"name", "username"}) {
+                    String now = profile.optString(k);
+                    if (!now.isEmpty() && !now.equals(f.optString(k))) {
+                        f.put(k, now);
+                        changed = true;
+                    }
+                }
+            }
+            // список мог измениться, пока ходили в сеть
+            if (changed && before.equals(p.getString("friends", "[]"))) {
+                p.edit().putString("friends", friends.toString()).apply();
+            }
+        } catch (Exception ignored) { } // нет связи: в другой раз
+    }
+
     /** Отправляет в облако новые сообщения и изменившийся список друзей. */
     static synchronized void backup(Context c) throws Exception {
         Cloud session = cloud(c);
@@ -129,6 +158,8 @@ public final class Account {
                 .remove("pub").remove("priv").remove("friends").remove("asked").remove("pending")
                 .remove("friendsSaved").commit();
         ChatStore.get(c).clear();
+        java.io.File[] cached = c.getCacheDir().listFiles();
+        if (cached != null) for (java.io.File f : cached) if (f.getName().startsWith("media-")) f.delete();
         Identity.reset();
         cloud = null;
     }

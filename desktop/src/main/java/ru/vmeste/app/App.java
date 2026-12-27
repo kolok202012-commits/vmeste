@@ -2,6 +2,7 @@ package ru.vmeste.app;
 
 import java.io.File;
 import java.nio.file.*;
+import java.util.Base64;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.*;
@@ -255,6 +256,7 @@ public final class App extends Application {
         menuItem(menu, "playlists", Look.LIST, "Плейлисты");
         menuItem(menu, "chats", Look.CHAT, "Сообщения");
         menuItem(menu, "room", Look.ROOM, "Комната");
+        menuItem(menu, "profile", Look.PERSON, "Профиль");
         Region fill = new Region();
         VBox.setVgrow(fill, Priority.ALWAYS);
         menu.getChildren().addAll(fill, button("Выйти", "", this::logout));
@@ -372,6 +374,7 @@ public final class App extends Application {
             case "playlists": playlistsPage(); break;
             case "chats": chatsPage(); break;
             case "room": roomPage(); break;
+            case "profile": profilePage(); break;
             default: homePage();
         }
     }
@@ -545,8 +548,8 @@ public final class App extends Application {
             List<JSONObject> m = store.messages(conv);
             last.put(conv, friends.optJSONObject(i));
             convs.add(conv);
-            HBox row = row(avatar(friends.optJSONObject(i).optString("name")), friends.optJSONObject(i).optString("name"),
-                    m.isEmpty() ? "Напишите первым" : m.get(m.size() - 1).optString("text"));
+            HBox row = row(avatar(friends.optJSONObject(i)), friends.optJSONObject(i).optString("name"),
+                    m.isEmpty() ? "Напишите первым" : Media.preview(m.get(m.size() - 1).optString("text")));
             row.setOnMouseClicked(e -> openChat(conv, last.get(conv).optString("name")));
             list.getChildren().add(row);
         }
@@ -565,9 +568,16 @@ public final class App extends Application {
                     ? m.optInt("state") == 2 ? "  ✓✓" : m.optInt("state") == 1 ? "  ✓" : "  отправляется" : "";
             VBox bubble = new VBox(2);
             if (!mine && conv.startsWith("r:")) bubble.getChildren().add(label(m.optString("name"), "dim"));
-            Label text = label(m.optString("text"), "");
-            text.setWrapText(true);
-            bubble.getChildren().addAll(text, label(when.format(new Date(m.optLong("t"))) + mark, "dim"));
+            Media media = Media.parse(m.optString("text"));
+            Node content;
+            if (media == null) {
+                Label text = label(m.optString("text"), "");
+                text.setWrapText(true);
+                content = text;
+            } else {
+                content = mediaNode(media);
+            }
+            bubble.getChildren().addAll(content, label(when.format(new Date(m.optLong("t"))) + mark, "dim"));
             bubble.getStyleClass().add("bubble");
             if (mine) bubble.getStyleClass().add("mine");
             bubble.setMaxWidth(440);
@@ -579,25 +589,49 @@ public final class App extends Application {
         Platform.runLater(() -> scroll.setVvalue(1));
         TextField input = field("Сообщение, затем Enter");
         HBox.setHgrow(input, Priority.ALWAYS);
+        // отправляет готовое сообщение: обычный текст или метку файла
+        java.util.function.Predicate<String> deliver = text -> {
+            if (friend == null) {
+                if (session == null || !conv.equals("r:" + session.room.code)) return false;
+                session.room.say(text);
+                return true;
+            }
+            try {
+                store.write(friend, text);
+                return true;
+            } catch (Exception e) {
+                status.setText("Не отправилось");
+                return false;
+            }
+        };
         Runnable send = () -> {
             String text = input.getText().trim();
             if (text.isEmpty()) return;
             if (text.length() > 1000) text = text.substring(0, 1000);
-            if (friend == null) {
-                if (session == null) return;
-                session.room.say(text);
-            } else {
-                try {
-                    store.write(friend, text);
-                } catch (Exception e) {
-                    status.setText("Не отправилось");
-                    return;
-                }
-            }
-            input.clear();
+            if (deliver.test(text)) input.clear();
         };
         input.setOnAction(e -> send.run());
-        VBox box = new VBox(8, scroll, new HBox(8, input, button("Отправить", "primary", send)));
+        ContextMenu stickers = new ContextMenu();
+        HBox grid = new HBox(6);
+        for (String name : Media.STICKERS) {
+            ImageView v = new ImageView(sticker(name));
+            v.setFitWidth(56);
+            v.setFitHeight(56);
+            v.setStyle("-fx-cursor: hand;");
+            v.setOnMouseClicked(e -> {
+                stickers.hide();
+                deliver.test(Media.sticker(name));
+            });
+            grid.getChildren().add(v);
+        }
+        CustomMenuItem all = new CustomMenuItem(grid, false);
+        stickers.getItems().add(all);
+        Button sticker = button("Стикеры", "", null);
+        sticker.setOnAction(e -> stickers.show(sticker, javafx.geometry.Side.TOP, 0, 0));
+        HBox line = new HBox(8, button("Фото", "", () -> sendFile(false, deliver::test)),
+                button("Видео", "", () -> sendFile(true, deliver::test)), sticker, input,
+                button("Отправить", "primary", send));
+        VBox box = new VBox(8, scroll, line);
         box.getStyleClass().add("glass");
         box.setPadding(new Insets(12));
         VBox.setVgrow(box, Priority.ALWAYS);
@@ -728,7 +762,7 @@ public final class App extends Application {
             JSONObject f = friends.optJSONObject(i);
             VBox names = new VBox(label(f.optString("name"), ""), label("@" + f.optString("username"), "dim"));
             HBox.setHgrow(names, Priority.ALWAYS);
-            HBox row = new HBox(10, avatar(f.optString("name")), names);
+            HBox row = new HBox(10, avatar(f), names);
             row.setAlignment(Pos.CENTER_LEFT);
             row.getStyleClass().add("friend");
             row.setOnMouseClicked(e -> friendMenu(f).show(row, e.getScreenX(), e.getScreenY()));
@@ -941,12 +975,245 @@ public final class App extends Application {
         return p;
     }
 
-    private static Node avatar(String name) {
-        Label l = new Label(name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase());
-        l.setStyle("-fx-background-color: #2c8a62; -fx-background-radius: 30; -fx-font-weight: bold;");
-        l.setAlignment(Pos.CENTER);
-        l.setMinSize(38, 38);
-        return l;
+    private final Map<String, Image> avatars = new HashMap<>();
+
+    private Node avatar(JSONObject person) {
+        String name = person.optString("name"), uid = person.optString("uid");
+        Label letter = new Label(name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase());
+        letter.setStyle("-fx-background-color: #2c8a62; -fx-background-radius: 30; -fx-font-weight: bold;");
+        letter.setAlignment(Pos.CENTER);
+        letter.setMinSize(38, 38);
+        ImageView picture = new ImageView();
+        picture.setFitWidth(38);
+        picture.setFitHeight(38);
+        picture.setClip(new javafx.scene.shape.Circle(19, 19, 19));
+        picture.setImage(avatars.get(uid));
+        StackPane box = new StackPane(letter, picture);
+        box.setMinSize(38, 38);
+        box.setMaxSize(38, 38);
+        if (!demo && !uid.isEmpty() && !avatars.containsKey(uid)) {
+            avatars.put(uid, null);
+            work(() -> store.cloud().object("profiles/" + uid), p -> {
+                Image image = p == null ? null : decode(p.optString("avatar"));
+                avatars.put(uid, image);
+                picture.setImage(image);
+            }, why -> avatars.remove(uid));
+        }
+        return box;
+    }
+
+    private static Image decode(String base64) {
+        if (base64.isEmpty()) return null;
+        try {
+            return new Image(new java.io.ByteArrayInputStream(Base64.getDecoder().decode(base64)));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /** JPEG не больше side точек; square обрезает до квадрата. */
+    private static byte[] jpeg(File file, int side, boolean square) throws Exception {
+        java.awt.image.BufferedImage in = javax.imageio.ImageIO.read(file);
+        if (in == null) throw new Exception("Не получилось открыть картинку (подойдут JPG и PNG)");
+        if (square) {
+            int edge = Math.min(in.getWidth(), in.getHeight());
+            in = in.getSubimage((in.getWidth() - edge) / 2, (in.getHeight() - edge) / 2, edge, edge);
+        }
+        double scale = Math.min(1, side / (double) Math.max(in.getWidth(), in.getHeight()));
+        int w = Math.max(1, (int) (in.getWidth() * scale)), h = Math.max(1, (int) (in.getHeight() * scale));
+        java.awt.image.BufferedImage out = new java.awt.image.BufferedImage(w, h,
+                java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = out.createGraphics();
+        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,
+                java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.drawImage(in, 0, 0, w, h, java.awt.Color.WHITE, null);
+        g.dispose();
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(out, "jpg", bytes);
+        return bytes.toByteArray();
+    }
+
+    private File choose(String title, String... patterns) {
+        javafx.stage.FileChooser chooser = new javafx.stage.FileChooser();
+        chooser.setTitle(title);
+        chooser.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter(title, patterns));
+        return chooser.showOpenDialog(stage);
+    }
+
+    // ---- профиль ----
+
+    private void profilePage() {
+        VBox box = new VBox(10, label("Загружаем…", "dim"));
+        box.getStyleClass().add("glass");
+        box.setPadding(new Insets(20));
+        box.setMaxWidth(440);
+        center.getChildren().addAll(label("Профиль", "h1"), box);
+        work(() -> store.cloud().object("profiles/" + store.cloud().uid), p -> {
+            if (p == null) {
+                box.getChildren().setAll(label("Профиль не найден", "dim"));
+                return;
+            }
+            String[] picture = {p.optString("avatar")};
+            ImageView view = new ImageView(decode(picture[0]));
+            view.setFitWidth(110);
+            view.setFitHeight(110);
+            view.setClip(new javafx.scene.shape.Circle(55, 55, 55));
+            StackPane frame = new StackPane(Look.icon(Look.PERSON, 48), view);
+            frame.setStyle("-fx-background-color: #2c6b52; -fx-background-radius: 60;");
+            frame.setMaxSize(110, 110);
+            frame.setMinSize(110, 110);
+            TextField name = field("Имя"), nick = field("Юзернейм"), about = field("О себе");
+            name.setText(p.optString("name"));
+            nick.setText(p.optString("username"));
+            about.setText(p.optString("about"));
+            Button pick = button("Выбрать аватарку", "", () -> {
+                File file = choose("Картинки", "*.jpg", "*.jpeg", "*.png");
+                if (file == null) return;
+                work(() -> Base64.getEncoder().encodeToString(jpeg(file, 160, true)), data -> {
+                    picture[0] = data;
+                    view.setImage(decode(data));
+                    status.setText("Нажмите «Сохранить»");
+                }, why -> status.setText(why));
+            });
+            Button clear = button("Убрать", "", () -> {
+                picture[0] = "";
+                view.setImage(null);
+            });
+            Button save = button("Сохранить", "primary", null);
+            save.setOnAction(e -> {
+                String title = name.getText().trim(), bio = about.getText().trim(), photo = picture[0];
+                String user = nick.getText().trim().toLowerCase(Locale.ROOT).replace("@", "");
+                if (title.length() > 24) title = title.substring(0, 24);
+                if (bio.length() > 140) bio = bio.substring(0, 140);
+                String t = title, b = bio;
+                save.setDisable(true);
+                work(() -> store.cloud().updateProfile(t, user, b, photo), done -> {
+                    store.set("username", done.optString("username"));
+                    store.set("name", done.optString("name"));
+                    mainScreen();
+                    status.setText("Профиль сохранён");
+                }, why -> {
+                    save.setDisable(false);
+                    status.setText(why);
+                });
+            });
+            box.getChildren().setAll(frame, new HBox(8, pick, clear), label("Имя", "dim"), name,
+                    label("Юзернейм: по нему вас находят", "dim"), nick, label("О себе", "dim"), about, save);
+        }, why -> box.getChildren().setAll(label(why, "dim")));
+    }
+
+    // ---- стикеры, фото, видео ----
+
+    private final Map<String, Image> photos = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Image> e) { return size() > 60; }
+    };
+
+    private Image sticker(String name) {
+        return new Image(getClass().getResourceAsStream("/stickers/" + name + ".png"));
+    }
+
+    /** Скачанные и расшифрованные файлы лежат во временной папке. */
+    private File fetch(Media m) throws Exception {
+        File file = new File(System.getProperty("java.io.tmpdir"), "vmeste-" + m.id + (m.kind == 'v' ? ".mp4" : ".jpg"));
+        if (file.exists()) return file;
+        File part = File.createTempFile("vmeste", ".part");
+        Files.write(part.toPath(), m.download(store.cloud()));
+        Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        return file;
+    }
+
+    private Node mediaNode(Media m) {
+        if (m.kind == 'v') return button("Смотреть видео", "", () -> {
+            status.setText("Загружаем видео…");
+            work(() -> fetch(m), file -> {
+                status.setText("");
+                watch(file);
+            }, why -> status.setText("Видео не загрузилось: " + why));
+        });
+        ImageView view = new ImageView();
+        view.setPreserveRatio(true);
+        if (m.kind == 's') {
+            view.setFitWidth(128);
+            view.setImage(sticker(m.id));
+            return view;
+        }
+        view.setFitWidth(300);
+        view.setFitHeight(300);
+        view.setImage(photos.get(m.id));
+        if (view.getImage() == null) {
+            work(() -> new Image(fetch(m).toURI().toString()), image -> {
+                photos.put(m.id, image);
+                view.setImage(image);
+            }, why -> status.setText("Фото не загрузилось: " + why));
+        }
+        view.setOnMouseClicked(e -> {
+            if (view.getImage() == null) return;
+            ImageView full = new ImageView(view.getImage());
+            full.setPreserveRatio(true);
+            StackPane pane = new StackPane(full);
+            pane.setStyle("-fx-background-color: black;");
+            full.fitWidthProperty().bind(pane.widthProperty());
+            full.fitHeightProperty().bind(pane.heightProperty());
+            Stage window = new Stage();
+            window.setTitle("Фото");
+            window.setScene(new Scene(pane, 900, 650));
+            window.show();
+        });
+        return view;
+    }
+
+    private void watch(File file) {
+        try {
+            javafx.scene.media.MediaPlayer player =
+                    new javafx.scene.media.MediaPlayer(new javafx.scene.media.Media(file.toURI().toString()));
+            javafx.scene.media.MediaView view = new javafx.scene.media.MediaView(player);
+            StackPane pane = new StackPane(view);
+            pane.setStyle("-fx-background-color: black;");
+            view.fitWidthProperty().bind(pane.widthProperty());
+            view.fitHeightProperty().bind(pane.heightProperty());
+            Stage window = new Stage();
+            window.setTitle("Видео. Щелчок: пауза");
+            window.setScene(new Scene(pane, 800, 600));
+            pane.setOnMouseClicked(e -> {
+                if (player.getStatus() == javafx.scene.media.MediaPlayer.Status.PLAYING) player.pause();
+                else player.play();
+            });
+            window.setOnHidden(e -> player.dispose());
+            player.setOnError(() -> {
+                window.close();
+                openOutside(file);
+            });
+            window.show();
+            player.play();
+        } catch (Exception e) {
+            openOutside(file);
+        }
+    }
+
+    /** Формат, который приложение не умеет, открывает обычный плеер Windows. */
+    private void openOutside(File file) {
+        new Thread(() -> {
+            try {
+                java.awt.Desktop.getDesktop().open(file);
+            } catch (Exception e) {
+                Platform.runLater(() -> status.setText("Не удалось открыть видео"));
+            }
+        }).start();
+    }
+
+    private void sendFile(boolean video, java.util.function.Consumer<String> send) {
+        File file = video ? choose("Видео до 8 МБ", "*.mp4", "*.m4v") : choose("Картинки", "*.jpg", "*.jpeg", "*.png");
+        if (file == null) return;
+        if (video && file.length() > Media.MAX_BYTES) {
+            status.setText("Видео больше 8 МБ");
+            return;
+        }
+        status.setText("Отправляем файл…");
+        work(() -> Media.upload(store.cloud(), video,
+                video ? Files.readAllBytes(file.toPath()) : jpeg(file, 1280, false)), message -> {
+            status.setText("");
+            send.accept(message);
+        }, why -> status.setText("Не отправилось: " + why));
     }
 
     private static String time(long ms) {
@@ -969,6 +1236,7 @@ public final class App extends Application {
         String conv = conv(friends.getJSONObject(0));
         store.add(conv, "Маша", "1", false, "Маша", "", "Привет! Включишь тот трек?", 1000, 2, true);
         store.add(conv, "Маша", "2", true, "", "", "Уже добавляю", 2000, 2, true);
+        store.add(conv, "Маша", "3", false, "Маша", "", Media.sticker("love"), 3000, 2, true);
         List<Runnable> steps = new ArrayList<>();
         steps.add(() -> loginScreen(""));
         steps.add(this::registerScreen);

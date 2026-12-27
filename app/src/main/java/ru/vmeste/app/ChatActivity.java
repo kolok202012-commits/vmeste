@@ -48,6 +48,10 @@ public final class ChatActivity extends Activity {
                 v.setPadding(Ui.dp(c, 14), Ui.dp(c, 8), Ui.dp(c, 14), Ui.dp(c, 8));
                 v.setMaxWidth(Ui.dp(c, 280));
                 row.addView(v, new LinearLayout.LayoutParams(-2, -2));
+                ImageView image = new ImageView(c);
+                image.setAdjustViewBounds(true);
+                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                row.addView(image, 0, new LinearLayout.LayoutParams(-2, -2));
                 return row;
             }
 
@@ -58,14 +62,18 @@ public final class ChatActivity extends Activity {
                         : "";
                 String when = new SimpleDateFormat("d MMM HH:mm", new Locale("ru")).format(new Date(m.getLong(4)));
                 String who = mine ? "" : m.getString(2) + "\n";
-                SpannableString text = new SpannableString(who + m.getString(3) + "\n" + when + mark);
+                Media media = Media.parse(m.getString(3));
+                String body = media == null ? m.getString(3) : media.kind == 's' ? ""
+                        : media.kind == 'v' ? "▶  Видео: нажмите, чтобы смотреть" : "";
+                SpannableString text = new SpannableString(who + body + (body.isEmpty() ? "" : "\n") + when + mark);
                 text.setSpan(new ForegroundColorSpan(Ui.CYAN), 0, who.length(), 0);
                 int tail = text.length() - when.length() - mark.length();
                 text.setSpan(new ForegroundColorSpan(0xAAFFFFFF), tail, text.length(), 0);
                 text.setSpan(new RelativeSizeSpan(0.7f), tail, text.length(), 0);
                 LinearLayout row = (LinearLayout) view;
                 row.setGravity(mine ? Gravity.END : Gravity.START);
-                TextView v = (TextView) row.getChildAt(0);
+                TextView v = (TextView) row.getChildAt(1);
+                bindMedia((ImageView) row.getChildAt(0), v, media);
                 v.setText(text);
                 v.setBackground(mine ? Ui.gradient(c, 18) : Ui.round(c, 0x3DFFFFFF, 18));
                 // выезжают только свежие сообщения, а не вся история при прокрутке
@@ -90,6 +98,8 @@ public final class ChatActivity extends Activity {
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         input.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(new IconButton(this, IconButton.PLUS, false, "Фото, видео или стикер", this::attach), 0,
+                new LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50)));
         row.addView(new IconButton(this, IconButton.SEND, true, "Отправить", () -> {
             String text = input.getText().toString().trim();
             if (!text.isEmpty() && send(text)) input.setText("");
@@ -99,6 +109,109 @@ public final class ChatActivity extends Activity {
         root.addView(new Forest(this), new android.widget.FrameLayout.LayoutParams(-1, -1));
         root.addView(page, new android.widget.FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
+    }
+
+    private void bindMedia(ImageView image, TextView text, Media media) {
+        image.setOnClickListener(null);
+        image.setClickable(false);
+        text.setOnClickListener(null);
+        text.setClickable(false);
+        image.setImageDrawable(null);
+        if (media == null) {
+            image.setVisibility(View.GONE);
+            return;
+        }
+        if (media.kind == 'v') {
+            image.setVisibility(View.GONE);
+            text.setOnClickListener(v -> playVideo(media));
+            return;
+        }
+        image.setVisibility(View.VISIBLE);
+        if (media.kind == 's') {
+            image.getLayoutParams().width = image.getLayoutParams().height = Ui.dp(this, 128);
+            image.setImageResource(getResources().getIdentifier("st_" + media.id, "drawable", getPackageName()));
+            return;
+        }
+        image.getLayoutParams().width = Ui.dp(this, 240);
+        image.getLayoutParams().height = -2;
+        android.graphics.Bitmap photo = Pictures.photo(this, media, () -> adapter.notifyDataSetChanged());
+        if (photo == null) {
+            image.getLayoutParams().height = Ui.dp(this, 180);
+            image.setBackgroundColor(0x33FFFFFF);
+            return;
+        }
+        image.setBackground(null);
+        image.setImageBitmap(photo);
+        image.setOnClickListener(v -> {
+            Dialog d = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+            ImageView full = new ImageView(this);
+            full.setImageBitmap(photo);
+            full.setOnClickListener(x -> d.dismiss());
+            d.setContentView(full);
+            d.show();
+        });
+    }
+
+    private void playVideo(Media media) {
+        toast("Загружаем видео…");
+        new Thread(() -> {
+            try {
+                String path = Pictures.fetch(this, media).getPath();
+                runOnUiThread(() -> startActivity(new Intent(this, VideoActivity.class).putExtra("path", path)));
+            } catch (Throwable e) {
+                runOnUiThread(() -> toast("Видео не загрузилось: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void attach() {
+        Sheet s = new Sheet(this, "Отправить", false);
+        s.button("Фото", true, () -> pick("image/*", 1));
+        s.button("Видео (до 8 МБ)", false, () -> pick("video/*", 2));
+        LinearLayout line = null;
+        for (int i = 0; i < Media.STICKERS.length; i++) {
+            if (i % 4 == 0) {
+                line = new LinearLayout(this);
+                s.body.addView(line, new LinearLayout.LayoutParams(-1, -2));
+            }
+            String sticker = Media.STICKERS[i];
+            ImageView v = new ImageView(this);
+            v.setImageResource(getResources().getIdentifier("st_" + sticker, "drawable", getPackageName()));
+            v.setContentDescription("Стикер " + (i + 1));
+            v.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
+            v.setAdjustViewBounds(true);
+            v.setOnClickListener(x -> {
+                s.close();
+                send(Media.sticker(sticker));
+            });
+            line.addView(v, new LinearLayout.LayoutParams(0, Ui.dp(this, 84), 1));
+        }
+        s.show();
+    }
+
+    private void pick(String type, int request) {
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType(type), request);
+        } catch (ActivityNotFoundException e) {
+            toast("На телефоне нет приложения для выбора файлов");
+        }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        toast("Отправляем файл…");
+        android.net.Uri uri = data.getData();
+        boolean video = request == 2;
+        new Thread(() -> {
+            try {
+                Cloud cloud = Account.cloud(this);
+                byte[] bytes = video ? Pictures.read(this, uri, Media.MAX_BYTES) : Pictures.jpeg(this, uri, 1280, false);
+                String message = Media.upload(cloud, video, bytes);
+                runOnUiThread(() -> send(message));
+            } catch (Throwable e) {
+                runOnUiThread(() -> toast("Не отправилось: " + e.getMessage()));
+            }
+        }).start();
     }
 
     private boolean send(String text) {
