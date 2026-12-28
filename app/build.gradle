@@ -7,8 +7,21 @@ android {
         applicationId "ru.vmeste.app"
         minSdk 26
         targetSdk 34
-        versionCode 10
+        // номер сборки растёт сам: по нему приложение понимает, что вышло обновление
+        versionCode 100 + (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
         versionName "8.0"
+    }
+    // постоянный ключ подписи из секрета репозитория: без него обновление не встанет поверх
+    def key = file("release.keystore")
+    if (key.exists()) {
+        signingConfigs {
+            debug {
+                storeFile key
+                storePassword "vmeste-app"
+                keyAlias "vmeste"
+                keyPassword "vmeste-app"
+            }
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

@@ -14,17 +14,24 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
-      # постоянный ключ подписи, чтобы новые версии ставились поверх старых
-      - uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: debug-keystore-v1
+      - name: Signing key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "$SIGNING_KEY" | tr -d ' \r\n' | base64 -d > app/release.keystore
+            echo SIGNED=yes >> "$GITHUB_ENV"
+          else
+            echo "::warning::Нет секрета SIGNING_KEY: сборка проверяется, но не публикуется"
+          fi
       - run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
+        if: env.SIGNED == 'yes'
         with:
           name: vmeste-apk
           path: app/build/outputs/apk/debug/app-debug.apk
       - name: Publish APK
+        if: env.SIGNED == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

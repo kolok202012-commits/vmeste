@@ -65,6 +65,54 @@ public final class MainActivity extends Activity {
         io.execute(() -> Account.refreshFriends(this));
         processPending();
         main.postDelayed(this::offerSave, 800);
+        checkUpdate();
+    }
+
+    private static long checked;
+    private static Update found;
+    private boolean offering;
+
+    private void checkUpdate() {
+        long now = SystemClock.elapsedRealtime();
+        if (checked != 0 && now - checked < 30 * 60000L) {
+            main.postDelayed(this::offerUpdate, 1500);
+            return;
+        }
+        checked = now;
+        io.execute(() -> {
+            try {
+                found = Update.find("build", "vmeste.apk", Installer.current(this));
+                main.postDelayed(this::offerUpdate, 1000);
+            } catch (Exception e) {
+                checked = 0; // нет связи: проверим при следующем открытии
+            }
+        });
+    }
+
+    /** Во время комнаты не трогаем: установка закрывает приложение. */
+    private void offerUpdate() {
+        Update update = found;
+        if (update == null || offering || asking || isFinishing() || room() != null) return;
+        offering = true;
+        Sheet sheet = new Sheet(this, "Вышло обновление", false);
+        sheet.message("Приложение скачает и установит новую версию. Переписка и друзья сохранятся.");
+        sheet.button("Обновить", true, () -> {
+            if (!Installer.allowed(this)) {
+                toast("Разрешите установку и вернитесь в приложение");
+                return;
+            }
+            toast("Скачиваем обновление…");
+            new Thread(() -> {
+                try {
+                    Installer.install(getApplicationContext(), update);
+                } catch (Exception e) {
+                    main.post(() -> toast("Не получилось обновить, проверьте связь"));
+                }
+            }).start();
+        });
+        sheet.button("Позже", false, () -> found = null);
+        sheet.onClose(() -> offering = false);
+        sheet.show();
     }
 
     /** Из комнаты могли выйти из шторки или приложение закрылось: спрашиваем о чате позже. */

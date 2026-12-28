@@ -78,9 +78,25 @@ public final class App extends Application {
             return;
         }
         route();
+        checkUpdate();
         Timeline clock = new Timeline(new KeyFrame(Duration.millis(400), e -> progress()));
         clock.setCycleCount(Animation.INDEFINITE);
         clock.play();
+    }
+
+    private void checkUpdate() {
+        if (PcUpdate.program() == null || PcUpdate.current() == 0) return;
+        work(() -> Update.find("pc", "Vmeste-PC.zip", PcUpdate.current()), update -> {
+            if (update == null || session != null
+                    || !confirm("Вышло обновление", "Обновить программу сейчас? Она перезапустится.")) return;
+            if (status != null) status.setText("Скачиваем обновление…");
+            work(() -> {
+                PcUpdate.prepare(update);
+                return null;
+            }, x -> Platform.exit(), why -> {
+                if (status != null) status.setText("Не получилось обновить: " + why);
+            });
+        }, why -> { });
     }
 
     @Override public void stop() {
