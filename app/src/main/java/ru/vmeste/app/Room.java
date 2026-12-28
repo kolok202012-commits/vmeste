@@ -100,6 +100,8 @@ public final class Room implements Mqtt.Listener {
     public void seek(long to) { command(msg("seek", "qid", currentId(), "pos", to)); }
     public void jump(String qid) { command(msg("jump", "qid", qid)); }
     public void remove(String qid) { command(msg("remove", "qid", qid)); }
+    /** Ставит песню перед другой; пустое before означает в конец очереди. */
+    public void move(String qid, String before) { command(msg("move", "qid", qid, "before", before)); }
     public void add(JSONArray tracks) { command(msg("add", "tracks", tracks)); }
 
     public void say(String text) {
@@ -225,6 +227,26 @@ public final class Room implements Mqtt.Listener {
                             playing = false;
                         }
                     }
+                    break;
+                }
+                case "move": {
+                    int i = find(qid);
+                    String before = c.optString("before");
+                    if (i < 0 || before.equals(qid)) return;
+                    String playingNow = index < 0 ? "" : currentId();
+                    List<Object> order = new ArrayList<>();
+                    for (int k = 0; k < queue.length(); k++) order.add(queue.get(k));
+                    Object track = order.remove(i);
+                    int place = order.size();
+                    for (int k = 0; k < order.size(); k++) {
+                        if (before.equals(((JSONObject) order.get(k)).optString("qid"))) place = k;
+                    }
+                    if (place == i) return;
+                    order.add(place, track);
+                    queue = new JSONArray();
+                    for (Object o : order) queue.put(o);
+                    // играющая песня не прерывается, меняется только её место
+                    if (index >= 0) index = find(playingNow);
                     break;
                 }
                 case "add": {

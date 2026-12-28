@@ -31,3 +31,5 @@
 .dialog-pane { -fx-background-color: #1c2b28; }
 .button:focused { -fx-border-color: #8ff0c0; -fx-border-width: 2; }
 .text-field:focused, .password-field:focused { -fx-border-color: #8ff0c0; }
+
+.dragged { -fx-background-color: rgba(53,201,138,0.45); -fx-background-radius: 14; }

@@ -32,6 +32,7 @@ public final class MainActivity extends Activity {
     private TextView[] tabs;
     private int tab;
     private boolean dragging;
+    private QueueDrag drag;
     private String drawnQueue = "", drawnPeople = "", coverUri = null;
     private final Set<String> shown = new HashSet<>();
     private Social social;
@@ -503,9 +504,12 @@ public final class MainActivity extends Activity {
         buildPlayer(player, r);
 
         Ui.button(queue, "+ Добавить треки", true, this::chooseSource);
-        Ui.text(queue, "Нажмите, чтобы включить. Удерживайте, чтобы убрать.", 13, Ui.DIM);
+        Ui.text(queue, "Нажмите, чтобы включить. Зажмите и тяните, чтобы переставить. ✕ убирает.", 13, Ui.DIM);
         list = Ui.column(this);
         queue.addView(list);
+        if (drag != null) drag.reset();
+        drag = new QueueDrag(list, (qid, before) -> { if (room() != null) room().move(qid, before); },
+                () -> { if (room() != null) updateQueue(room()); });
 
         people = Ui.card(crew);
         Ui.button(crew, "Пригласить друзей", true, this::inviteFriends);
@@ -711,7 +715,7 @@ public final class MainActivity extends Activity {
 
     private void updateQueue(Room r) {
         String key = r.queue().toString() + r.index() + r.playing();
-        if (key.equals(drawnQueue)) return;
+        if (drag.active() || key.equals(drawnQueue)) return;
         drawnQueue = key;
         list.removeAllViews();
         int fresh = 0;
@@ -742,14 +746,19 @@ public final class MainActivity extends Activity {
             row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
             if (now) row.addView(new Equalizer(this, r.playing()), new LinearLayout.LayoutParams(dp(24), dp(20)));
 
+            TextView remove = new TextView(this);
+            remove.setText("✕");
+            remove.setTextSize(18);
+            remove.setTextColor(Ui.DIM);
+            remove.setGravity(Gravity.CENTER);
+            remove.setContentDescription("Убрать из очереди");
+            remove.setOnClickListener(x -> row.animate().translationX(row.getWidth()).alpha(0).setDuration(220)
+                    .withEndAction(() -> { if (room() != null) room().remove(qid); }).start());
+            row.addView(remove, new LinearLayout.LayoutParams(dp(40), dp(48)));
+
+            row.setTag(qid);
             row.setOnClickListener(x -> { if (room() != null) room().jump(qid); });
-            row.setOnLongClickListener(x -> {
-                if (room() == null) return true;
-                row.animate().translationX(row.getWidth()).alpha(0).setDuration(220)
-                        .withEndAction(() -> { if (room() != null) room().remove(qid); }).start();
-                return true;
-            });
-            Ui.springy(row);
+            drag.attach(row, () -> room() != null);
             list.addView(row, Ui.params(this, -1, -2, 8));
             // анимируем только новые треки
             if (shown.add(qid)) Ui.appear(row, fresh++);

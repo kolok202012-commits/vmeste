@@ -551,9 +551,59 @@ public final class App extends Application {
             Button remove = button("✕", "round", () -> r.remove(qid));
             HBox row = trackRow(i + 1, t, remove);
             if (i == r.index()) row.getStyleClass().add("on");
-            row.setOnMouseClicked(e -> r.jump(qid));
+            row.setUserData(qid);
+            row.setOnMouseClicked(e -> {
+                if (e.isStillSincePress()) r.jump(qid);
+            });
+            dragRow(list, row, r);
             list.getChildren().add(row);
         }
+    }
+
+    /** Песню в очереди можно зажать мышью и перетащить выше или ниже. */
+    private void dragRow(VBox list, HBox row, Room r) {
+        double[] press = {0};
+        row.setOnMousePressed(e -> press[0] = list.sceneToLocal(e.getSceneX(), e.getSceneY()).getY());
+        row.setOnMouseDragged(e -> {
+            double y = list.sceneToLocal(e.getSceneX(), e.getSceneY()).getY();
+            if (!row.getStyleClass().contains("dragged")) {
+                if (Math.abs(y - press[0]) < 6) return;
+                dragging = true;
+                row.getStyleClass().add("dragged");
+                row.setViewOrder(-1);
+            }
+            row.setTranslateY(y - press[0]);
+            scrollNear(list, e.getSceneY());
+        });
+        row.setOnMouseReleased(e -> {
+            if (!row.getStyleClass().remove("dragged")) return;
+            double middle = row.getBoundsInParent().getMinY() + row.getHeight() / 2;
+            row.setTranslateY(0);
+            row.setViewOrder(0);
+            int from = list.getChildren().indexOf(row), to = 0;
+            for (Node other : list.getChildren()) {
+                if (other != row && other.getBoundsInParent().getMinY()
+                        + other.getBoundsInParent().getHeight() / 2 < middle) to++;
+            }
+            dragging = false;
+            if (to != from) {
+                list.getChildren().remove(row);
+                list.getChildren().add(to, row);
+                Node next = to + 1 < list.getChildren().size() ? list.getChildren().get(to + 1) : null;
+                r.move((String) row.getUserData(), next == null ? "" : (String) next.getUserData());
+            }
+            redraw();
+        });
+    }
+
+    private void scrollNear(Node content, double sceneY) {
+        Node p = content.getParent();
+        while (p != null && !(p instanceof ScrollPane)) p = p.getParent();
+        if (p == null) return;
+        ScrollPane s = (ScrollPane) p;
+        javafx.geometry.Bounds view = s.localToScene(s.getBoundsInLocal());
+        if (sceneY < view.getMinY() + 40) s.setVvalue(Math.max(0, s.getVvalue() - 0.02));
+        else if (sceneY > view.getMaxY() - 40) s.setVvalue(Math.min(1, s.getVvalue() + 0.02));
     }
 
     private HBox trackRow(int number, JSONObject t, Button action) {
@@ -822,7 +872,7 @@ public final class App extends Application {
 
     /** Перерисовывает только то, что могло измениться, не теряя набранный текст. */
     private void redraw() {
-        if (center == null || !store.signedIn()) return;
+        if (center == null || !store.signedIn() || dragging) return;
         drawFriends();
         progress();
         StringBuilder key = new StringBuilder(page + chat);
@@ -1273,6 +1323,7 @@ public final class App extends Application {
 
     // ---- ответ на сообщение ----
 
+    private boolean dragging;
     private String shownConv = "";
     private int shownCount;
     private double shownScroll = 1;
