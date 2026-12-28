@@ -21,6 +21,23 @@ public final class ChatActivity extends Activity {
     private String quoteWho = "", quoteText = ""; // на что сейчас отвечаем
     private TextView quoteBar;
     private EditText field;
+    private TextView status, ask;
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final java.util.concurrent.ExecutorService net = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private long typingSent;
+    private volatile java.net.HttpURLConnection typingStream;
+    private volatile int generation;
+
+    private final Runnable statusTick = new Runnable() {
+        @Override public void run() {
+            Presence.State s = Presence.of(friendUid);
+            String text = Presence.isTyping(friendUid) ? "печатает…" : s.text();
+            if (!text.contentEquals(status.getText())) status.setText(text);
+            status.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+            ask.setVisibility(s.room ? View.VISIBLE : View.GONE);
+            main.postDelayed(this, 700);
+        }
+    };
 
     static Intent intent(Context c, String conv, String title) {
         return new Intent(c, ChatActivity.class).putExtra("conv", conv).putExtra("title", title);
@@ -51,8 +68,15 @@ public final class ChatActivity extends Activity {
         title.setTextSize(22);
         title.setTextColor(Ui.TEXT);
         title.setPadding(Ui.dp(this, 12), 0, 0, 0);
-        head.addView(Ui.bold(title));
+        LinearLayout names = Ui.column(this);
+        names.addView(Ui.bold(title));
+        status = Ui.text(names, "", 13, Ui.CYAN);
+        status.setPadding(Ui.dp(this, 12), 0, 0, 0);
+        status.setVisibility(View.GONE);
+        head.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         page.addView(head);
+        ask = Ui.button(page, "Попроситься в комнату", false, this::askJoin);
+        ask.setVisibility(View.GONE);
 
         ListView list = new SwipeList(this, this::replyTo);
         list.setStackFromBottom(true);
@@ -170,6 +194,11 @@ public final class ChatActivity extends Activity {
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         input.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { typed(s.toString().trim()); }
+            @Override public void afterTextChanged(Editable e) { }
+        });
         row.addView(new IconButton(this, IconButton.PLUS, false, "Фото, видео или стикер", this::attach), 0,
                 new LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50)));
         row.addView(new IconButton(this, IconButton.SEND, true, "Отправить", () -> {
@@ -187,6 +216,87 @@ public final class ChatActivity extends Activity {
         FrameLayout art;
         ImageView face, image;
         TextView letter, quote, text;
+    }
+
+    /** Отмечает «печатает» не чаще раза в три секунды; пустое поле снимает отметку. */
+    private void typed(String text) {
+        if (friendUid.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        if (text.isEmpty()) {
+            if (typingSent == 0) return;
+            typingSent = 0;
+            background(c -> Presence.stopTyping(c, friendUid));
+        } else if (now - typingSent > 3000) {
+            typingSent = now;
+            background(c -> Presence.typing(c, friendUid));
+        }
+    }
+
+    private interface CloudTask { void run(Cloud c) throws Exception; }
+
+    private void background(CloudTask task) {
+        net.execute(() -> {
+            try {
+                Cloud cloud = Account.cloud(this);
+                if (cloud != null) task.run(cloud);
+            } catch (Exception ignored) { }
+        });
+    }
+
+    /** Слушает, кто сейчас мне печатает. */
+    private void listenTyping() {
+        int mine = ++generation;
+        Thread t = new Thread(() -> {
+            while (mine == generation) {
+                try {
+                    Cloud cloud = Account.cloud(this);
+                    if (cloud == null) return;
+                    java.net.HttpURLConnection c = cloud.stream("typing/" + cloud.uid);
+                    typingStream = c;
+                    try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
+                            c.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                        String line;
+                        while (mine == generation && (line = r.readLine()) != null) {
+                            if (line.startsWith("data: {")) {
+                                org.json.JSONObject d = new org.json.JSONObject(line.substring(6));
+                                Presence.typingEvent(d.getString("path"), d.opt("data"));
+                            } else if (line.equals("event: auth_revoked") || line.equals("event: cancel")) {
+                                break;
+                            }
+                        }
+                    } finally {
+                        c.disconnect();
+                    }
+                } catch (Exception ignored) { }
+                try {
+                    Thread.sleep(5000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }, "typing");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void askJoin() {
+        org.json.JSONArray friends = Friends.list(getSharedPreferences("app", MODE_PRIVATE), "friends");
+        for (int i = 0; i < friends.length(); i++) {
+            org.json.JSONObject f = friends.optJSONObject(i);
+            if (!friendUid.equals(f.optString("uid")) || InboxService.self == null) continue;
+            try {
+                SharedPreferences prefs = getSharedPreferences("app", MODE_PRIVATE);
+                org.json.JSONObject m = new org.json.JSONObject().put("type", "join").put("code", "")
+                        .put("name", prefs.getString("name", "Гость")).put("username", Account.username(this))
+                        .put("push", prefs.getString("push", ""));
+                InboxService.self.send(f, m, () -> toast("Запрос отправлен. Ждите приглашения"),
+                        () -> toast("Не отправилось, проверьте связь"));
+            } catch (org.json.JSONException e) {
+                throw new IllegalStateException(e);
+            }
+            return;
+        }
+        toast("Нет связи, попробуйте ещё раз");
     }
 
     private String friendUid() {
@@ -358,6 +468,11 @@ public final class ChatActivity extends Activity {
         ChatStore.listener = () -> runOnUiThread(this::refresh);
         InboxService.visible++;
         InboxService.start(this);
+        if (!friendUid.isEmpty()) {
+            Online.now();
+            listenTyping();
+            main.post(statusTick);
+        }
         getSystemService(NotificationManager.class).cancel(conv.hashCode());
         refresh();
     }
@@ -365,12 +480,18 @@ public final class ChatActivity extends Activity {
     @Override protected void onStop() {
         ChatStore.open = "";
         ChatStore.listener = null;
+        generation++;
+        java.net.HttpURLConnection c = typingStream;
+        if (c != null) new Thread(c::disconnect).start();
+        main.removeCallbacks(statusTick);
+        typed("");
         InboxService.hidden(this);
         super.onStop();
     }
 
     @Override protected void onDestroy() {
         adapter.changeCursor(null);
+        net.shutdown();
         super.onDestroy();
     }
 

@@ -69,6 +69,9 @@ public final class App extends Application {
         stage.setMinWidth(1100);
         stage.setMinHeight(680);
         stage.setScene(scene);
+        stage.setOnCloseRequest(e -> {
+            if (session != null && !askSave("r:" + session.room.code, "Остаться")) e.consume();
+        });
         stage.show();
         if (demo) {
             shots(new File(args.get(args.indexOf("--shot") + 1)));
@@ -82,6 +85,7 @@ public final class App extends Application {
 
     @Override public void stop() {
         if (session != null) session.close();
+        if (!demo) store.goodbye();
         store.stop();
         System.exit(0);
     }
@@ -284,6 +288,27 @@ public final class App extends Application {
         backdrop(window);
         drawFriends();
         show(page);
+        // чат комнаты, о котором не успели спросить (программа закрылась аварийно)
+        Platform.runLater(() -> {
+            if (demo || session != null) return;
+            for (String conv : store.temporary()) askSave(conv, "Позже");
+        });
+    }
+
+    /** Спрашивает, хранить ли чат комнаты. false: пользователь выбрал cancel. */
+    private boolean askSave(String conv, String cancel) {
+        if (!store.temporary().contains(conv)) return true;
+        ButtonType save = new ButtonType("Сохранить"), drop = new ButtonType("Не сохранять"),
+                stay = new ButtonType(cancel, ButtonBar.ButtonData.CANCEL_CLOSE);
+        Alert a = new Alert(Alert.AlertType.CONFIRMATION,
+                "Без сохранения переписка этой комнаты удалится.", save, drop, stay);
+        a.initOwner(stage);
+        a.setTitle("Чат комнаты");
+        a.setHeaderText("Сохранить чат комнаты " + conv.substring(2) + "?");
+        ButtonType picked = a.showAndWait().orElse(stay);
+        if (picked == stay) return false;
+        store.keep(conv, picked == save);
+        return true;
     }
 
     private Node playerBar() {
@@ -427,7 +452,7 @@ public final class App extends Application {
             b.setTooltip(new Tooltip("Открыть профиль"));
             people.getChildren().add(b);
         }
-        HBox head = new HBox(12, label("Комната", "h1"), copy, button("Выйти из комнаты", "", this::leave));
+        HBox head = new HBox(12, label("Комната", "h1"), copy, button("Выйти из комнаты", "", () -> leave()));
         head.setAlignment(Pos.CENTER_LEFT);
         center.getChildren().addAll(head, people, conversation("r:" + r.code, null));
     }
@@ -535,8 +560,15 @@ public final class App extends Application {
             HBox head = new HBox(12, button("‹ Назад", "", () -> {
                 chat = "";
                 show("chats");
-            }), label(chatTitle, "h1"));
+            }));
+            JSONObject friend = friendByConv(chat);
+            chatUid = friend == null ? "" : friend.optString("uid");
+            chatStatus = label("", "dim");
+            chatJoin = button("Попроситься в комнату", "", () -> askJoin(friend));
+            chatJoin.setVisible(false);
+            head.getChildren().addAll(new VBox(label(chatTitle, "h1"), chatStatus), chatJoin);
             head.setAlignment(Pos.CENTER_LEFT);
+            chatPresence();
             center.getChildren().addAll(head, conversation(chat, friendByConv(chat)));
             return;
         }
@@ -660,6 +692,13 @@ public final class App extends Application {
             if (deliver.test(text)) input.clear();
         };
         input.setOnAction(e -> send.run());
+        if (friend != null) {
+            String uid = friend.optString("uid");
+            input.textProperty().addListener((o, was, now) -> {
+                // при перерисовке текст возвращается в поле без фокуса: это не набор
+                if (!uid.isEmpty() && (input.isFocused() || now.isEmpty())) typed(uid, now);
+            });
+        }
         ContextMenu stickers = new ContextMenu();
         HBox grid = new HBox(6);
         for (String name : Media.STICKERS) {
@@ -690,7 +729,7 @@ public final class App extends Application {
     // ---- комната ----
 
     private void join(String code, boolean host) {
-        leave();
+        if (!leave()) return;
         status.setText("Подключаемся…");
         work(() -> {
             Social me = store.me();
@@ -699,17 +738,22 @@ public final class App extends Application {
         }, s -> {
             if (session != null) session.close();
             session = s;
+            store.inRoom = true;
             status.setText("");
             show("home");
         }, why -> status.setText("Не получилось: " + why));
     }
 
-    private void leave() {
-        if (session == null) return;
+    /** false, если пользователь передумал выходить. */
+    private boolean leave() {
+        if (session == null) return true;
+        if (!askSave("r:" + session.room.code, "Остаться")) return false;
         session.close();
         session = null;
+        store.inRoom = false;
         show("home");
         progress();
+        return true;
     }
 
     /** Перерисовывает только то, что могло измениться, не теряя набранный текст. */
@@ -757,7 +801,39 @@ public final class App extends Application {
 
     private String barQid = null;
 
+    private Label chatStatus;
+    private Button chatJoin;
+    private String chatUid = "";
+    private long typingSent;
+
+    /** Подпись «в сети / печатает» под именем в открытой переписке. */
+    private void chatPresence() {
+        if (chatStatus == null || chatUid.isEmpty()) return;
+        Presence.State s = Presence.of(chatUid);
+        chatStatus.setText(Presence.isTyping(chatUid) ? "печатает…" : s.text());
+        chatJoin.setVisible(s.room);
+    }
+
+    private void typed(String uid, String text) {
+        long now = System.currentTimeMillis();
+        if (text.trim().isEmpty()) {
+            if (typingSent != 0) store.typing(uid, false);
+            typingSent = 0;
+        } else if (now - typingSent > 3000) {
+            typingSent = now;
+            store.typing(uid, true);
+        }
+    }
+
+    private void askJoin(JSONObject friend) {
+        work(() -> {
+            store.send(friend, "join", "");
+            return null;
+        }, x -> status.setText("Запрос отправлен. Ждите приглашения"), why -> status.setText(why));
+    }
+
     private void progress() {
+        chatPresence();
         if (seek == null) return;
         Room r = session == null ? null : session.room;
         JSONObject cur = r == null ? null : r.current();
@@ -809,7 +885,13 @@ public final class App extends Application {
         if (friends.length() == 0) friendsBox.getChildren().add(label("Пока никого", "dim"));
         for (int i = 0; i < friends.length(); i++) {
             JSONObject f = friends.optJSONObject(i);
+            Presence.State state = Presence.of(f.optString("uid"));
             VBox names = new VBox(label(f.optString("name"), ""), label("@" + f.optString("username"), "dim"));
+            if (state.online) {
+                Label online = label("● " + state.text(), "dim");
+                online.setStyle("-fx-text-fill: #5ee6a0;");
+                names.getChildren().add(online);
+            }
             HBox.setHgrow(names, Priority.ALWAYS);
             HBox row = new HBox(10, avatar(f), names);
             row.setAlignment(Pos.CENTER_LEFT);
@@ -838,7 +920,13 @@ public final class App extends Application {
             store.forget(f.optString("pub"));
             drawFriends();
         });
-        return new ContextMenu(profile, write, invite, remove);
+        ContextMenu menu = new ContextMenu(profile, write, invite, remove);
+        if (Presence.of(f.optString("uid")).room) {
+            MenuItem ask = new MenuItem("Попроситься в комнату");
+            ask.setOnAction(e -> askJoin(f));
+            menu.getItems().add(2, ask);
+        }
+        return menu;
     }
 
     private void findFriend() {
@@ -890,6 +978,17 @@ public final class App extends Application {
                 store.send(m, "accept", "");
                 return null;
             }, x -> drawFriends(), why -> status.setText(why));
+        } else if (type.equals("join") && Store.indexOf(store.list("friends"), pub) >= 0
+                && System.currentTimeMillis() - m.optLong("t") < 5 * 60 * 1000L) {
+            if (session == null) {
+                status.setText(name + " просится в комнату, но вы уже не в ней");
+            } else if (confirm(name, name + " просится к вам в комнату. Пустить?") && session != null) {
+                String code = session.room.code;
+                work(() -> {
+                    store.send(m, "invite", code);
+                    return null;
+                }, x -> status.setText("Приглашение отправлено"), why -> status.setText(why));
+            }
         } else if (type.equals("accept")) {
             status.setText(name + " теперь у вас в друзьях");
         } else if (type.equals("invite") && Store.indexOf(store.list("friends"), pub) >= 0
@@ -904,7 +1003,8 @@ public final class App extends Application {
 
     private void logout() {
         if (!confirm("Выход", "Выйти из аккаунта? Чаты вернутся после входа.")) return;
-        leave();
+        if (!leave()) return;
+        store.goodbye();
         store.signOut();
         store.set("token", "");
         java.net.CookieHandler.setDefault(new java.net.CookieManager());

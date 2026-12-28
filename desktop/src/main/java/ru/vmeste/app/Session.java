@@ -50,10 +50,11 @@ final class Session {
                     @Override public void onChat(JSONArray messages) {
                         for (int i = 0; i < messages.length(); i++) {
                             JSONObject m = messages.optJSONObject(i);
-                            store.add("r:" + code, "Комната " + code, m.optString("id"), me.equals(m.optString("from")),
-                                    m.optString("name"), m.optString("uid").isEmpty() ? m.optString("from")
+                            store.addTemporary("r:" + code, "Комната " + code, m.optString("id"),
+                                    me.equals(m.optString("from")), m.optString("name"),
+                                    m.optString("uid").isEmpty() ? m.optString("from")
                                             : m.optString("from") + "|" + m.optString("uid"), m.optString("text"),
-                                    m.optLong("t"), 2, false);
+                                    m.optLong("t"));
                         }
                         changed.run();
                     }

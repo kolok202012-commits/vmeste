@@ -54,6 +54,9 @@ final class Sheet {
         return this;
     }
 
+    /** Действие при любом закрытии, в том числе кнопкой «назад». */
+    void onClose(Runnable action) { dialog.setOnDismissListener(d -> action.run()); }
+
     void close() {
         if (dialog.isShowing()) dialog.dismiss();
     }

@@ -73,6 +73,7 @@ public final class PlayerService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         self = this;
+        Online.start(this);
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("play", "Воспроизведение",
                 NotificationManager.IMPORTANCE_LOW));

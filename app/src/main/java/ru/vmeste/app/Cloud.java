@@ -275,9 +275,10 @@ public final class Cloud {
         return v instanceof String ? (String) v : "";
     }
 
-    void put(String path, Object value) throws Exception {
+    /** Возвращает ответ сервера: в нём уже подставлено серверное время. */
+    String put(String path, Object value) throws Exception {
         String json = value instanceof String ? JSONObject.quote((String) value) : value.toString();
-        http("PUT", url(path), json, "application/json", null);
+        return http("PUT", url(path), json, "application/json", null);
     }
 
     /** Обновляет только перечисленные поля. */

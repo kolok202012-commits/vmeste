@@ -33,6 +33,9 @@ public final class ChatStore extends SQLiteOpenHelper {
         db.execSQL("ALTER TABLE msg ADD COLUMN saved INTEGER DEFAULT 0");
     }
 
+    /** Значение saved для чата комнаты, пока не решено, хранить ли его. */
+    private static final int TEMPORARY = 2;
+
     /** false, если такое сообщение уже есть. */
     boolean add(String conv, String title, String id, boolean mine, String name, String sender, String text, long t, int state) {
         ContentValues v = new ContentValues();
@@ -46,6 +49,7 @@ public final class ChatStore extends SQLiteOpenHelper {
         v.put("t", t);
         v.put("state", state);
         v.put("unread", !mine && !conv.equals(open) ? 1 : 0);
+        if (conv.startsWith("r:")) v.put("saved", TEMPORARY);
         boolean added = getWritableDatabase().insertWithOnConflict("msg", null, v,
                 SQLiteDatabase.CONFLICT_IGNORE) != -1;
         if (added) changed();
@@ -112,6 +116,29 @@ public final class ChatStore extends SQLiteOpenHelper {
         return getReadableDatabase().rawQuery(
                 "SELECT conv, id, text, t FROM msg WHERE mine=1 AND state=0 AND conv LIKE 'd:%' ORDER BY t LIMIT 100",
                 null);
+    }
+
+    /** Комнаты, по чатам которых ещё не спрашивали, сохранять ли их. */
+    java.util.List<String> temporary() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT DISTINCT conv FROM msg WHERE saved=" + TEMPORARY, null)) {
+            while (c.moveToNext()) out.add(c.getString(0));
+        }
+        return out;
+    }
+
+    /** Оставить чат комнаты (и скопировать в облако) или стереть несохранённое. */
+    void keep(String conv, boolean keep) {
+        String where = "conv=? AND saved=" + TEMPORARY;
+        if (keep) {
+            ContentValues v = new ContentValues();
+            v.put("saved", 0);
+            getWritableDatabase().update("msg", v, where, new String[]{conv});
+        } else {
+            getWritableDatabase().delete("msg", where, new String[]{conv});
+        }
+        changed();
     }
 
     /** Переписка комнаты для того, кто вошёл позже. */

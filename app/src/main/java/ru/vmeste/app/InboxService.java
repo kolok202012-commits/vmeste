@@ -242,6 +242,7 @@ public final class InboxService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         self = this;
+        Online.start(this);
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("bg", "Ожидание приглашений",
                 NotificationManager.IMPORTANCE_MIN));
@@ -283,6 +284,7 @@ public final class InboxService extends Service {
         }
         String type = msg.optString("type"), name = msg.optString("name");
         String text = type.equals("invite") ? name + " приглашает слушать вместе"
+                : type.equals("join") ? name + " просится к вам в комнату"
                 : type.equals("friend") ? name + " хочет добавить вас в друзья"
                 : name + " принял(а) вашу заявку";
         getSystemService(NotificationManager.class).notify(type.hashCode() ^ msg.optString("pub").hashCode(),

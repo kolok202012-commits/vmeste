@@ -185,6 +185,7 @@ final class Store {
 
     synchronized void signOut() {
         stop();
+        Presence.forgetAll();
         String token = get("token");
         data = new JSONObject();
         set("token", token);
@@ -220,6 +221,111 @@ final class Store {
         } catch (JSONException e) {
             return false;
         }
+    }
+
+    /** Сообщение чата комнаты: в облако не уходит, пока пользователь не решит сохранить. */
+    synchronized boolean addTemporary(String conv, String title, String id, boolean mine, String name,
+                                      String sender, String text, long t) {
+        if (!add(conv, title, id, mine, name, sender, text, t, 2, true)) return false;
+        try {
+            map("msg").getJSONObject(conv + "|" + id).put("temp", true);
+        } catch (JSONException ignored) { }
+        save();
+        return true;
+    }
+
+    /** Комнаты, по чатам которых ещё не спрашивали. */
+    synchronized List<String> temporary() {
+        Set<String> out = new LinkedHashSet<>();
+        JSONObject all = map("msg");
+        for (Iterator<String> i = all.keys(); i.hasNext(); ) {
+            JSONObject m = all.optJSONObject(i.next());
+            if (m.optBoolean("temp")) out.add(m.optString("conv"));
+        }
+        return new ArrayList<>(out);
+    }
+
+    synchronized void keep(String conv, boolean keep) {
+        JSONObject all = map("msg");
+        List<String> keys = new ArrayList<>();
+        for (Iterator<String> i = all.keys(); i.hasNext(); ) {
+            String key = i.next();
+            JSONObject m = all.optJSONObject(key);
+            if (m.optBoolean("temp") && m.optString("conv").equals(conv)) keys.add(key);
+        }
+        for (String key : keys) {
+            if (!keep) {
+                all.remove(key);
+                continue;
+            }
+            JSONObject m = all.optJSONObject(key);
+            m.remove("temp");
+            try {
+                m.put("saved", false);
+            } catch (JSONException ignored) { }
+        }
+        save();
+        if (keep) flush();
+    }
+
+    // ---- статусы ----
+
+    volatile boolean inRoom;
+    private volatile boolean roomShown;
+    private String allowed = "";
+    private long beaten, polled;
+
+    private List<String> friendUids() {
+        JSONArray friends = list("friends");
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < friends.length(); i++) {
+            String uid = friends.optJSONObject(i).optString("uid");
+            if (!uid.isEmpty()) out.add(uid);
+        }
+        return out;
+    }
+
+    private void status(int mine) {
+        if (mine != generation) return;
+        try {
+            List<String> friends = friendUids();
+            String key = get("uid") + friends;
+            if (!key.equals(allowed)) {
+                Presence.allow(cloud(), friends);
+                allowed = key;
+            }
+            long now = System.currentTimeMillis();
+            if (inRoom != roomShown || now - beaten > Presence.BEAT_MS) {
+                boolean room = inRoom;
+                Presence.beat(cloud(), "pc", room);
+                roomShown = room;
+                beaten = now;
+            }
+            if (now - polled > 15000) {
+                polled = now;
+                if (Presence.refresh(cloud(), friends)) events.changed();
+            }
+        } catch (Exception ignored) { } // нет связи или не обновлены правила базы
+        net.schedule(() -> status(mine), 3, TimeUnit.SECONDS);
+    }
+
+    /** При выходе из программы: ждём недолго, чтобы друзья не видели меня в сети. */
+    void goodbye() {
+        if (!signedIn()) return;
+        try {
+            net.submit(() -> {
+                Presence.leave(cloud(), "pc");
+                return null;
+            }).get(3, TimeUnit.SECONDS);
+        } catch (Exception ignored) { }
+    }
+
+    void typing(String uid, boolean on) {
+        run((Callable<?>) () -> {
+            if (on) Presence.typing(cloud(), uid);
+            else Presence.stopTyping(cloud(), uid);
+            return null;
+        });
     }
 
     private synchronized void state(String conv, String id, int state) {
@@ -332,6 +438,10 @@ final class Store {
         if (!signedIn()) return;
         listen(mine, "inbox/" + get("uid"), (path, value) -> run(this::fetch));
         listen(mine, "private/" + get("uid"), this::merge);
+        listen(mine, "typing/" + get("uid"), Presence::typingEvent);
+        allowed = "";
+        beaten = polled = 0;
+        net.schedule(() -> status(mine), 2, TimeUnit.SECONDS);
         net.schedule(() -> tick(mine), 1, TimeUnit.SECONDS);
     }
 

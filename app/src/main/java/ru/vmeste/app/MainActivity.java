@@ -60,9 +60,60 @@ public final class MainActivity extends Activity {
         main.post(clockTick);
         InboxService.listener = this::processPending;
         InboxService.visible++;
+        Online.now();
         if (prefs.contains("token") && Account.signedIn(this)) InboxService.start(this);
         io.execute(() -> Account.refreshFriends(this));
         processPending();
+        main.postDelayed(this::offerSave, 800);
+    }
+
+    /** Из комнаты могли выйти из шторки или приложение закрылось: спрашиваем о чате позже. */
+    private void offerSave() {
+        if (isFinishing() || room() != null || PlayerService.self != null || asking || !prefs.contains("token")) return;
+        ChatStore store = ChatStore.get(this);
+        List<String> rooms = store.temporary();
+        if (rooms.isEmpty()) return;
+        String conv = rooms.get(0);
+        asking = true;
+        Sheet sheet = new Sheet(this, "Сохранить чат комнаты " + conv.substring(2) + "?", false);
+        sheet.message("Без сохранения переписка этой комнаты удалится.");
+        sheet.button("Сохранить", true, () -> decide(conv, true));
+        sheet.button("Удалить", false, () -> decide(conv, false));
+        sheet.onClose(() -> asking = false);
+        sheet.show();
+    }
+
+    private boolean asking;
+
+    private void decide(String conv, boolean keep) {
+        ChatStore.get(this).keep(conv, keep);
+        if (keep && InboxService.self != null) InboxService.self.flush();
+        asking = false;
+        main.postDelayed(this::offerSave, 400);
+    }
+
+    private void leaveRoom(Room r) {
+        String conv = "r:" + r.code;
+        Runnable leave = () -> {
+            stopService(new Intent(this, PlayerService.class));
+            PlayerService.status = "";
+        };
+        if (!ChatStore.get(this).temporary().contains(conv)) {
+            leave.run();
+            return;
+        }
+        Sheet sheet = new Sheet(this, "Сохранить чат комнаты?", false);
+        sheet.message("Без сохранения переписка удалится.");
+        sheet.button("Сохранить и выйти", true, () -> {
+            decide(conv, true);
+            leave.run();
+        });
+        sheet.button("Выйти без сохранения", false, () -> {
+            decide(conv, false);
+            leave.run();
+        });
+        sheet.button("Остаться", false, () -> { });
+        sheet.show();
     }
 
     @Override protected void onStop() {
@@ -81,6 +132,8 @@ public final class MainActivity extends Activity {
         String want = room() != null ? "room" : !prefs.contains("token") ? "login"
                 : Account.signedIn(this) ? "lobby" : registering ? "register" : "account";
         if (!want.equals(screen)) {
+            // вышли из комнаты не кнопкой: спросить о чате
+            if (screen.equals("room")) main.postDelayed(this::offerSave, 600);
             screen = want;
             if (want.equals("room")) buildRoom();
             else if (want.equals("lobby")) buildLobby();
@@ -409,10 +462,7 @@ public final class MainActivity extends Activity {
         Ui.button(crew, "Пригласить друзей", true, this::inviteFriends);
         Ui.button(crew, "Чат комнаты", false, () -> openRoomChat(r));
         Ui.button(crew, "Личные сообщения", false, this::showChats);
-        Ui.button(crew, "Выйти из комнаты", false, () -> {
-            stopService(new Intent(this, PlayerService.class));
-            PlayerService.status = "";
-        });
+        Ui.button(crew, "Выйти из комнаты", false, () -> leaveRoom(r));
 
         mini = new LinearLayout(this);
         mini.setGravity(Gravity.CENTER_VERTICAL);
@@ -835,6 +885,17 @@ public final class MainActivity extends Activity {
             sheet.show();
         } else if (type.equals("accept") && Friends.indexOf(stored("asked"), pub) >= 0) {
             toast(name + " теперь у вас в друзьях"); // в список уже добавил InboxService
+        } else if (type.equals("join") && friend && age < 5 * 60 * 1000L) {
+            Room r = room();
+            if (r == null) {
+                toast(name + " просится в комнату, но вы уже не в ней");
+                return;
+            }
+            Sheet sheet = new Sheet(this, name, false);
+            sheet.message("Просится к вам в комнату");
+            sheet.button("Пустить", true, () -> send(m, "invite", r.code, () -> toast("Приглашение отправлено")));
+            sheet.button("Не сейчас", false, () -> { });
+            sheet.show();
         } else if (type.equals("invite") && friend && age < 3 * 60 * 60 * 1000L) {
             Sheet sheet = new Sheet(this, name, false);
             sheet.message("Приглашает слушать вместе");
@@ -951,9 +1012,12 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < friends.length(); i++) {
             JSONObject f = friends.optJSONObject(i);
             int n = i;
-            LinearLayout row = sheet.item(list, 0, f.optString("name"), f.optString("name"),
-                    f.optString("username").isEmpty() ? "Добавьте заново по нику" : "@" + f.optString("username"), () -> {
+            Presence.State state = Presence.of(f.optString("uid"));
+            String sub = f.optString("username").isEmpty() ? "Добавьте заново по нику" : "@" + f.optString("username");
+            if (state.online) sub += "  •  " + state.text();
+            LinearLayout row = sheet.item(list, 0, f.optString("name"), f.optString("name"), sub, () -> {
                 Sheet one = new Sheet(this, f.optString("name"), false);
+                if (state.room) one.button("Попроситься в комнату", true, () -> askJoin(f));
                 one.button("Написать", true, () -> write(f));
                 if (!f.optString("uid").isEmpty()) {
                     one.button("Профиль", false,
@@ -969,6 +1033,10 @@ public final class MainActivity extends Activity {
             Pictures.avatar((FrameLayout) row.getChildAt(0), f.optString("uid"));
         }
         sheet.show();
+    }
+
+    private void askJoin(JSONObject friend) {
+        send(friend, "join", "", () -> toast("Запрос отправлен. Ждите приглашения"));
     }
 
     private void write(JSONObject friend) {
