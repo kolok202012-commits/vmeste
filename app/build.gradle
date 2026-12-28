@@ -8,7 +8,8 @@ android {
         minSdk 26
         targetSdk 34
         // номер сборки растёт сам: по нему приложение понимает, что вышло обновление
-        versionCode 100 + (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
+        // без постоянного ключа обновляться нечем, поэтому номер сборки не проставляется
+        versionCode 100 + (file("release.keystore").exists() ? (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger() : 0)
         versionName "8.0"
     }
     // постоянный ключ подписи из секрета репозитория: без него обновление не встанет поверх

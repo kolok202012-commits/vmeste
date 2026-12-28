@@ -22,6 +22,8 @@ final class ProfileSheet {
                 JSONObject p = cloud.object("profiles/" + uid);
                 if (p == null) throw new Exception("нет профиля");
                 p.put("uid", uid);
+                // виден только друзьям; у остальных подписи не будет
+                Presence.refresh(cloud, java.util.Collections.singletonList(uid));
                 main.post(() -> fill(a, sheet, wait, p, currentConv));
             } catch (Exception e) {
                 main.post(() -> wait.setText("Не удалось загрузить профиль " + name));
@@ -50,6 +52,8 @@ final class ProfileSheet {
         sheet.body.addView(art, size);
         Ui.bold(Ui.text(sheet.body, name, 22, Ui.TEXT)).setGravity(Gravity.CENTER);
         Ui.text(sheet.body, "@" + p.optString("username"), 15, Ui.CYAN).setGravity(Gravity.CENTER);
+        String seen = Presence.of(p.optString("uid")).text();
+        if (!seen.isEmpty()) Ui.text(sheet.body, seen, 14, Ui.DIM).setGravity(Gravity.CENTER);
         if (!p.optString("about").isEmpty()) {
             Ui.text(sheet.body, p.optString("about"), 15, Ui.DIM).setGravity(Gravity.CENTER);
         }

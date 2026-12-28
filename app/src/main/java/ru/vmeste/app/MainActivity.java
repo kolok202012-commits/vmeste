@@ -81,6 +81,7 @@ public final class MainActivity extends Activity {
         checked = now;
         io.execute(() -> {
             try {
+                if (Installer.current(this) <= 0) return; // сборка без постоянного ключа
                 found = Update.find("build", "vmeste.apk", Installer.current(this));
                 main.postDelayed(this::offerUpdate, 1000);
             } catch (Exception e) {
@@ -1062,7 +1063,7 @@ public final class MainActivity extends Activity {
             int n = i;
             Presence.State state = Presence.of(f.optString("uid"));
             String sub = f.optString("username").isEmpty() ? "Добавьте заново по нику" : "@" + f.optString("username");
-            if (state.online) sub += "  •  " + state.text();
+            if (!state.text().isEmpty()) sub += "  •  " + state.text();
             LinearLayout row = sheet.item(list, 0, f.optString("name"), f.optString("name"), sub, () -> {
                 Sheet one = new Sheet(this, f.optString("name"), false);
                 if (state.room) one.button("Попроситься в комнату", true, () -> askJoin(f));

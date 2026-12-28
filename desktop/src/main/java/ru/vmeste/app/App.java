@@ -903,9 +903,10 @@ public final class App extends Application {
             JSONObject f = friends.optJSONObject(i);
             Presence.State state = Presence.of(f.optString("uid"));
             VBox names = new VBox(label(f.optString("name"), ""), label("@" + f.optString("username"), "dim"));
-            if (state.online) {
-                Label online = label("● " + state.text(), "dim");
-                online.setStyle("-fx-text-fill: #5ee6a0;");
+            if (!state.text().isEmpty()) {
+                Label online = label((state.online ? "● " : "") + state.text(), "dim");
+                online.setWrapText(true);
+                if (state.online) online.setStyle("-fx-text-fill: #5ee6a0;");
                 names.getChildren().add(online);
             }
             HBox.setHgrow(names, Priority.ALWAYS);
@@ -1177,7 +1178,11 @@ public final class App extends Application {
             status.setText("Это старое сообщение, профиль недоступен");
             return;
         }
-        work(() -> store.cloud().object("profiles/" + uid), p -> {
+        work(() -> {
+            JSONObject found = store.cloud().object("profiles/" + uid);
+            if (found != null) Presence.refresh(store.cloud(), Collections.singletonList(uid));
+            return found;
+        }, p -> {
             if (p == null) {
                 status.setText("Профиль не найден");
                 return;
@@ -1195,7 +1200,8 @@ public final class App extends Application {
             frame.setMaxSize(120, 120);
             Label about = label(p.optString("about"), "dim");
             about.setWrapText(true);
-            VBox box = new VBox(8, frame, label(p.optString("name"), "h2"), label("@" + p.optString("username"), "dim"), about);
+            VBox box = new VBox(8, frame, label(p.optString("name"), "h2"), label("@" + p.optString("username"), "dim"),
+                    label(Presence.of(uid).text(), "dim"), about);
             box.setAlignment(Pos.CENTER);
             box.setPrefWidth(320);
 

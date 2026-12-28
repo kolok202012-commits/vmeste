@@ -22,16 +22,14 @@ jobs:
             echo "$SIGNING_KEY" | tr -d ' \r\n' | base64 -d > app/release.keystore
             echo SIGNED=yes >> "$GITHUB_ENV"
           else
-            echo "::warning::Нет секрета SIGNING_KEY: сборка проверяется, но не публикуется"
+            echo "::warning::Нет секрета SIGNING_KEY: сборка с временным ключом, без автообновления"
           fi
       - run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
-        if: env.SIGNED == 'yes'
         with:
           name: vmeste-apk
           path: app/build/outputs/apk/debug/app-debug.apk
       - name: Publish APK
-        if: env.SIGNED == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

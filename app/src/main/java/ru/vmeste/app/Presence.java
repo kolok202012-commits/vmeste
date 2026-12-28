@@ -1,5 +1,6 @@
 package ru.vmeste.app;
 
+import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import org.json.*;
@@ -13,15 +14,37 @@ final class Presence {
 
     static final class State {
         final boolean online, room;
-        State(boolean online, boolean room) {
+        final long seen; // когда был в сети последний раз; 0: неизвестно
+        State(boolean online, boolean room, long seen) {
             this.online = online;
             this.room = room;
+            this.seen = seen;
         }
-        /** Подпись под именем; пусто, если не в сети. */
-        String text() { return room ? "в комнате" : online ? "в сети" : ""; }
+        /** Подпись под именем; пусто, если ничего не известно. */
+        String text() {
+            return room ? "в комнате" : online ? "в сети" : seen > 0 ? "был(а) в сети " + when(seen, now()) : "";
+        }
     }
 
-    private static final State OFFLINE = new State(false, false);
+    /** «сегодня в 14:05», «вчера в 09:30», «12 дек. в 18:00» по часам этого устройства. */
+    static String when(long then, long now) {
+        Calendar t = Calendar.getInstance(), n = Calendar.getInstance();
+        t.setTimeInMillis(then);
+        n.setTimeInMillis(now);
+        String time = String.format(Locale.ROOT, "%02d:%02d", t.get(Calendar.HOUR_OF_DAY), t.get(Calendar.MINUTE));
+        if (sameDay(t, n)) return "сегодня в " + time;
+        n.add(Calendar.DAY_OF_MONTH, -1);
+        if (sameDay(t, n)) return "вчера в " + time;
+        n.add(Calendar.DAY_OF_MONTH, 1);
+        String pattern = t.get(Calendar.YEAR) == n.get(Calendar.YEAR) ? "d MMM" : "d MMM yyyy";
+        return new SimpleDateFormat(pattern, new Locale("ru")).format(t.getTime()) + " в " + time;
+    }
+
+    private static boolean sameDay(Calendar a, Calendar b) {
+        return a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR);
+    }
+
+    private static final State OFFLINE = new State(false, false, 0);
     private static final Map<String, State> states = new ConcurrentHashMap<>();
     private static final Map<String, Long> typing = new ConcurrentHashMap<>();
     private static volatile long offset; // часы сервера минус часы устройства
@@ -49,7 +72,9 @@ final class Presence {
     }
 
     static void leave(Cloud c, String device) throws Exception {
-        c.put("presence/" + c.uid + "/" + device, new JSONObject().put("t", 0).put("room", false));
+        // время выхода остаётся: по нему видно, когда человек был в сети
+        c.put("presence/" + c.uid + "/" + device, new JSONObject()
+                .put("t", new JSONObject().put(".sv", "timestamp")).put("room", false).put("gone", true));
     }
 
     /** Разрешает видеть мой статус только этим людям. */
@@ -69,22 +94,25 @@ final class Presence {
             } catch (Exception ignored) { } // не в друзьях у него или нет связи
             State old = of(uid);
             states.put(uid, next);
-            changed |= old.online != next.online || old.room != next.room;
+            changed |= old.online != next.online || old.room != next.room || !old.text().equals(next.text());
         }
         return changed;
     }
 
     static State parse(JSONObject devices, long now) {
         boolean online = false, room = false;
+        long seen = 0;
         if (devices != null) {
             for (Iterator<String> i = devices.keys(); i.hasNext(); ) {
                 JSONObject d = devices.optJSONObject(i.next());
-                if (d == null || now - d.optLong("t") > ONLINE_MS) continue;
+                if (d == null) continue;
+                seen = Math.max(seen, d.optLong("t"));
+                if (d.optBoolean("gone") || now - d.optLong("t") > ONLINE_MS) continue;
                 online = true;
                 room |= d.optBoolean("room");
             }
         }
-        return new State(online, room);
+        return new State(online, room, seen);
     }
 
     // ---- «печатает» ----
