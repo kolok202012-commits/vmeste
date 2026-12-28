@@ -16,6 +16,7 @@ public final class ChatActivity extends Activity {
     private String conv, name;
     private ChatStore store;
     private CursorAdapter adapter;
+    private Reactions.Tally reactions = new Reactions.Tally();
     private long newest;
     private String friendUid = "";
     private String quoteWho = "", quoteText = ""; // на что сейчас отвечаем
@@ -120,6 +121,8 @@ public final class ChatActivity extends Activity {
                 b.text.setPadding(Ui.dp(c, 14), Ui.dp(c, 8), Ui.dp(c, 14), Ui.dp(c, 8));
                 b.text.setMaxWidth(Ui.dp(c, 270));
                 column.addView(b.text, new LinearLayout.LayoutParams(-2, -2));
+                b.chips = new LinearLayout(c);
+                column.addView(b.chips, new LinearLayout.LayoutParams(-2, -2));
                 row.addView(column, new LinearLayout.LayoutParams(-2, -2));
                 row.setTag(b);
                 return row;
@@ -148,6 +151,17 @@ public final class ChatActivity extends Activity {
                 bindMedia(b.image, b.text, media);
                 b.text.setText(text);
                 b.text.setBackground(mine ? Ui.gradient(c, 18) : Ui.round(c, 0x3DFFFFFF, 18));
+                String id = m.getString(6);
+                bindChips(b.chips, id, mine);
+                // долгое нажатие по пузырю, фото или пустому месту строки
+                int position = m.getPosition();
+                View.OnLongClickListener menu = v -> {
+                    messageMenu(position, id);
+                    return true;
+                };
+                row.setOnLongClickListener(menu);
+                b.text.setOnLongClickListener(menu);
+                b.image.setOnLongClickListener(menu);
 
                 b.art.setVisibility(mine ? View.GONE : View.VISIBLE);
                 if (!mine) {
@@ -216,6 +230,7 @@ public final class ChatActivity extends Activity {
         FrameLayout art;
         ImageView face, image;
         TextView letter, quote, text;
+        LinearLayout chips;
     }
 
     /** Отмечает «печатает» не чаще раза в три секунды; пустое поле снимает отметку. */
@@ -308,6 +323,58 @@ public final class ChatActivity extends Activity {
             } catch (java.security.GeneralSecurityException ignored) { }
         }
         return "";
+    }
+
+    /** Значки реакций под сообщением; нажатие ставит такую же или убирает свою. */
+    private void bindChips(LinearLayout chips, String id, boolean mine) {
+        chips.removeAllViews();
+        java.util.Map<String, java.util.List<String>> on = reactions.on(id);
+        chips.setVisibility(on.isEmpty() ? View.GONE : View.VISIBLE);
+        chips.setGravity(mine ? Gravity.END : Gravity.START);
+        for (java.util.Map.Entry<String, java.util.List<String>> r : on.entrySet()) {
+            String emoji = r.getKey();
+            int count = r.getValue().size();
+            TextView chip = new TextView(this);
+            chip.setText(count > 1 ? emoji + " " + count : emoji);
+            chip.setTextSize(15);
+            chip.setTextColor(Ui.TEXT);
+            chip.setPadding(Ui.dp(this, 10), Ui.dp(this, 3), Ui.dp(this, 10), Ui.dp(this, 3));
+            chip.setBackground(Ui.round(this, emoji.equals(reactions.mine(id)) ? 0x9946D9C8 : 0x66000000, 14));
+            chip.setContentDescription("Реакция " + emoji + ": " + TextUtils.join(", ", r.getValue()));
+            chip.setOnClickListener(v -> react(id, emoji));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+            p.topMargin = p.rightMargin = Ui.dp(this, 4);
+            chips.addView(chip, p);
+        }
+    }
+
+    /** Повторное нажатие на свою реакцию убирает её. */
+    private void react(String id, String emoji) {
+        deliver(Reactions.make(id, emoji.equals(reactions.mine(id)) ? "" : emoji));
+    }
+
+    private void messageMenu(int position, String id) {
+        Sheet s = new Sheet(this, "Реакция", false);
+        LinearLayout line = new LinearLayout(this);
+        for (String emoji : Reactions.EMOJI) {
+            TextView v = new TextView(this);
+            v.setText(emoji);
+            v.setTextSize(26);
+            v.setTextColor(Ui.TEXT);
+            v.setGravity(Gravity.CENTER);
+            if (emoji.equals(reactions.mine(id))) v.setBackground(Ui.round(this, 0x9946D9C8, 20));
+            v.setOnClickListener(x -> {
+                s.close();
+                react(id, emoji);
+            });
+            line.addView(v, new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1));
+        }
+        s.body.addView(line, new LinearLayout.LayoutParams(-1, -2));
+        for (java.util.Map.Entry<String, java.util.List<String>> r : reactions.on(id).entrySet()) {
+            s.message(r.getKey() + "  " + TextUtils.join(", ", r.getValue()));
+        }
+        s.button("Ответить", false, () -> replyTo(position));
+        s.show();
     }
 
     private void replyTo(int position) {
@@ -459,7 +526,8 @@ public final class ChatActivity extends Activity {
 
     private void refresh() {
         store.markRead(conv);
-        adapter.changeCursor(store.messages(conv));
+        reactions = store.reactions(conv);
+        adapter.changeCursor(store.shown(conv));
     }
 
     @Override protected void onStart() {

@@ -627,7 +627,14 @@ public final class App extends Application {
             showQuote.run();
         });
         showQuote.run();
-        for (JSONObject m : store.messages(conv)) {
+        List<JSONObject> history = store.messages(conv);
+        Reactions.Tally tally = new Reactions.Tally();
+        for (JSONObject m : history) {
+            tally.add(m.optString("text"), m.optBoolean("mine"), m.optString("sender"), m.optString("name"));
+        }
+        for (JSONObject m : history) {
+            if (m.optString("text").startsWith(Reactions.PREFIX)) continue;
+            String id = m.optString("id");
             boolean mine = m.optBoolean("mine");
             String mark = mine && conv.startsWith("d:")
                     ? m.optInt("state") == 2 ? "  ✓✓" : m.optInt("state") == 1 ? "  ✓" : "  отправляется" : "";
@@ -653,7 +660,25 @@ public final class App extends Application {
             bubble.getStyleClass().add("bubble");
             if (mine) bubble.getStyleClass().add("mine");
             bubble.setMaxWidth(440);
-            replyGestures(bubble, () -> {
+            // повторное нажатие на свою реакцию убирает её
+            java.util.function.Consumer<String> react = emoji ->
+                    send(conv, friend, Reactions.make(id, emoji.equals(tally.mine(id)) ? "" : emoji));
+            Map<String, List<String>> on = tally.on(id);
+            if (!on.isEmpty()) {
+                HBox chips = new HBox(4);
+                for (Map.Entry<String, List<String>> r : on.entrySet()) {
+                    int count = r.getValue().size();
+                    Button chip = new Button(count > 1 ? String.valueOf(count) : "", emojiView(r.getKey(), 18));
+                    chip.setStyle("-fx-background-radius: 14; -fx-padding: 3 8; -fx-cursor: hand; -fx-text-fill: white;"
+                            + "-fx-background-color: " + (r.getKey().equals(tally.mine(id))
+                            ? "rgba(70,217,200,0.6);" : "rgba(0,0,0,0.4);"));
+                    chip.setTooltip(new Tooltip(String.join(", ", r.getValue())));
+                    chip.setOnAction(e -> react.accept(r.getKey()));
+                    chips.getChildren().add(chip);
+                }
+                bubble.getChildren().add(chips);
+            }
+            replyGestures(bubble, react, () -> {
                 quoteConv = conv;
                 quoteWho = mine ? store.get("name") : m.optString("name");
                 quoteText = m.optString("text");
@@ -677,23 +702,20 @@ public final class App extends Application {
             list.getChildren().add(line);
         }
         ScrollPane scroll = scroll(list);
-        Platform.runLater(() -> scroll.setVvalue(1));
+        // если новых сообщений нет (поставили реакцию), остаёмся там же, где читали
+        double at = conv.equals(shownConv) && list.getChildren().size() == shownCount ? shownScroll : 1;
+        shownConv = conv;
+        shownCount = list.getChildren().size();
+        shownScroll = at;
+        Platform.runLater(() -> {
+            scroll.setVvalue(at);
+            scroll.vvalueProperty().addListener((o, was, now) -> {
+                if (scroll.getScene() != null) shownScroll = now.doubleValue();
+            });
+        });
         HBox.setHgrow(input, Priority.ALWAYS);
         // отправляет готовое сообщение: обычный текст или метку файла
-        java.util.function.Predicate<String> raw = text -> {
-            if (friend == null) {
-                if (session == null || !conv.equals("r:" + session.room.code)) return false;
-                session.room.say(text);
-                return true;
-            }
-            try {
-                store.write(friend, text);
-                return true;
-            } catch (Exception e) {
-                status.setText("Не отправилось");
-                return false;
-            }
-        };
+        java.util.function.Predicate<String> raw = text -> send(conv, friend, text);
         java.util.function.Predicate<String> deliver = text -> {
             boolean answer = conv.equals(quoteConv) && !quoteText.isEmpty();
             if (!raw.test(answer ? Media.reply(quoteWho, quoteText, text) : text)) return false;
@@ -740,6 +762,32 @@ public final class App extends Application {
         box.setPadding(new Insets(12));
         VBox.setVgrow(box, Priority.ALWAYS);
         return box;
+    }
+
+    private boolean send(String conv, JSONObject friend, String text) {
+        if (friend == null) {
+            if (session == null || !conv.equals("r:" + session.room.code)) {
+                status.setText("Вы уже не в этой комнате");
+                return false;
+            }
+            session.room.say(text);
+            return true;
+        }
+        try {
+            store.write(friend, text);
+            return true;
+        } catch (Exception e) {
+            status.setText("Не отправилось");
+            return false;
+        }
+    }
+
+    private ImageView emojiView(String emoji, int size) {
+        int i = Arrays.asList(Reactions.EMOJI).indexOf(emoji);
+        ImageView v = new ImageView(new Image(getClass().getResourceAsStream("/reactions/" + i + ".png")));
+        v.setFitWidth(size);
+        v.setFitHeight(size);
+        return v;
     }
 
     // ---- комната ----
@@ -1012,7 +1060,7 @@ public final class App extends Application {
                 && System.currentTimeMillis() - m.optLong("t") < 3 * 60 * 60 * 1000L
                 && confirm(name, name + " приглашает слушать вместе. Войти?")) {
             join(m.optString("code"), false);
-        } else if (type.equals("dm")) {
+        } else if (type.equals("dm") && !Reactions.removal(m.optString("text"))) {
             status.setText("Новое сообщение от " + name);
             java.awt.Toolkit.getDefaultToolkit().beep();
         }
@@ -1225,10 +1273,13 @@ public final class App extends Application {
 
     // ---- ответ на сообщение ----
 
+    private String shownConv = "";
+    private int shownCount;
+    private double shownScroll = 1;
     private String quoteConv = "", quoteWho = "", quoteText = "";
 
-    /** Сдвиг пузыря мышью влево или пункт «Ответить» по правой кнопке. */
-    private void replyGestures(Node bubble, Runnable reply) {
+    /** Сдвиг пузыря мышью влево отвечает; по правой кнопке реакции и «Ответить». */
+    private void replyGestures(Node bubble, java.util.function.Consumer<String> react, Runnable reply) {
         double[] from = {0};
         bubble.setOnMousePressed(e -> from[0] = e.getSceneX());
         bubble.setOnMouseDragged(e -> bubble.setTranslateX(Math.max(-90, Math.min(0, e.getSceneX() - from[0]))));
@@ -1239,7 +1290,17 @@ public final class App extends Application {
         });
         MenuItem item = new MenuItem("Ответить");
         item.setOnAction(e -> reply.run());
-        ContextMenu menu = new ContextMenu(item);
+        HBox emojis = new HBox(8);
+        ContextMenu menu = new ContextMenu(new CustomMenuItem(emojis, false), item);
+        for (String emoji : Reactions.EMOJI) {
+            ImageView v = emojiView(emoji, 28);
+            v.setStyle("-fx-cursor: hand;");
+            v.setOnMouseClicked(e -> {
+                menu.hide();
+                react.accept(emoji);
+            });
+            emojis.getChildren().add(v);
+        }
         bubble.setOnContextMenuRequested(e -> menu.show(bubble, e.getScreenX(), e.getScreenY()));
     }
 
@@ -1479,6 +1540,9 @@ public final class App extends Application {
         store.add(conv, "Маша", "2", true, "", "", "Уже добавляю", 2000, 2, true);
         store.add(conv, "Маша", "3", false, "Маша", "", Media.sticker("love"), 3000, 2, true);
         store.add(conv, "Маша", "4", true, "", "", Media.reply("Маша", "Включишь тот трек?", "Да, сейчас"), 4000, 2, true);
+        store.add(conv, "Маша", "5", false, "Маша", "", Reactions.make("2", "❤️"), 5000, 2, true);
+        store.add(conv, "Маша", "6", true, "", "", Reactions.make("1", "🔥"), 6000, 2, true);
+        store.add(conv, "Маша", "7", false, "Маша", "", Reactions.make("1", "🔥"), 7000, 2, true);
         List<Runnable> steps = new ArrayList<>();
         steps.add(() -> loginScreen(""));
         steps.add(this::registerScreen);

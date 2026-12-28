@@ -48,7 +48,7 @@ public final class ChatStore extends SQLiteOpenHelper {
         v.put("text", text);
         v.put("t", t);
         v.put("state", state);
-        v.put("unread", !mine && !conv.equals(open) ? 1 : 0);
+        v.put("unread", !mine && !conv.equals(open) && !Reactions.removal(text) ? 1 : 0);
         if (conv.startsWith("r:")) v.put("saved", TEMPORARY);
         boolean added = getWritableDatabase().insertWithOnConflict("msg", null, v,
                 SQLiteDatabase.CONFLICT_IGNORE) != -1;
@@ -107,6 +107,22 @@ public final class ChatStore extends SQLiteOpenHelper {
         return getReadableDatabase().rawQuery(
                 "SELECT rowid AS _id, mine, name, text, t, state, id, sender FROM msg WHERE conv=? ORDER BY t, rowid",
                 new String[]{conv});
+    }
+
+    /** То же без служебных сообщений о реакциях: то, что видно на экране. */
+    Cursor shown(String conv) {
+        return getReadableDatabase().rawQuery(
+                "SELECT rowid AS _id, mine, name, text, t, state, id, sender FROM msg"
+                        + " WHERE conv=? AND substr(text,1,?)<>? ORDER BY t, rowid",
+                new String[]{conv, String.valueOf(Reactions.PREFIX.length()), Reactions.PREFIX});
+    }
+
+    Reactions.Tally reactions(String conv) {
+        Reactions.Tally tally = new Reactions.Tally();
+        try (Cursor c = messages(conv)) {
+            while (c.moveToNext()) tally.add(c.getString(3), c.getInt(1) == 1, c.getString(7), c.getString(2));
+        }
+        return tally;
     }
 
     Cursor chats() { return getReadableDatabase().rawQuery(CHATS, null); }

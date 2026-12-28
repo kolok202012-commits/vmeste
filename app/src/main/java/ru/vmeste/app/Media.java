@@ -57,6 +57,8 @@ final class Media {
 
     /** Подпись для списка чатов и уведомлений. */
     static String preview(String text) {
+        String reaction = Reactions.preview(text);
+        if (reaction != null) return reaction;
         text = split(text)[2];
         Media m = parse(text);
         if (m == null) return text;

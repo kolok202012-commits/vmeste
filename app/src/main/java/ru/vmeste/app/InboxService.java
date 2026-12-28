@@ -151,7 +151,7 @@ public final class InboxService extends Service {
         }
         String name = f.optString("name"), text = msg.getString("text");
         if (store.add(conv, name, id, false, name, "", text, msg.getLong("sent"), ChatStore.DELIVERED)
-                && !conv.equals(ChatStore.open)) {
+                && !conv.equals(ChatStore.open) && !Reactions.removal(text)) {
             notifyMessage(this, conv, name, text);
         }
         publish(cloud, f, new JSONObject().put("type", "ack").put("id", id));
