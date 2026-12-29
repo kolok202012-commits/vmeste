@@ -27,6 +27,8 @@ public final class MainActivity extends Activity {
     private Equalizer wave;
     private IconButton star;
     private LyricsScreen lyricsScreen;
+    private TextView words;
+    private String wordsFor;
     private java.util.Set<String> liked;
     private Backdrop backdrop;
     private IconButton[] tabIcons;
@@ -488,6 +490,7 @@ public final class MainActivity extends Activity {
         drawnQueue = "";
         drawnPeople = "";
         coverUri = null;
+        wordsFor = null;
         shown.clear();
 
         TextView code = Ui.bold(Ui.text(root, "Код  " + r.code + "   ↗", 15, Ui.TEXT));
@@ -637,7 +640,8 @@ public final class MainActivity extends Activity {
         extra.setGravity(Gravity.CENTER);
         p.addView(extra, Ui.params(this, -1, -2, 4));
         round(extra, new IconButton(this, IconButton.CHAT, false, "Чат комнаты", () -> openRoomChat(r)), 54);
-        TextView words = Ui.bold(new TextView(this));
+        words = Ui.bold(new TextView(this));
+        words.setVisibility(View.GONE); // появится, когда найдётся текст
         words.setText("≡  Текст");
         words.setTextSize(17);
         words.setTextColor(Ui.TEXT);
@@ -663,6 +667,30 @@ public final class MainActivity extends Activity {
                 : new LinearLayout.LayoutParams(dp(size), dp(size));
         row.addView(b, p);
         return b;
+    }
+
+    /** Кнопка «Текст» есть только у песен, для которых он нашёлся. */
+    private void findWords(JSONObject track) {
+        String id = track == null ? "" : track.optString("qid");
+        if (id.equals(wordsFor)) return;
+        wordsFor = id;
+        words.setVisibility(View.GONE);
+        if (track == null) return;
+        String name = track.optString("title"), who = track.optString("artist");
+        long dur = track.optLong("dur");
+        TextView button = words;
+        new Thread(() -> {
+            boolean show;
+            try {
+                show = !Lyrics.fetch(name, who, dur).isEmpty();
+            } catch (Exception e) {
+                show = true; // нет связи: не знаем, есть ли текст, на экране будет объяснение
+            }
+            boolean found = show;
+            main.post(() -> {
+                if (found && button == words && id.equals(wordsFor)) button.setVisibility(View.VISIBLE);
+            });
+        }).start();
     }
 
     private void loadLiked() {
@@ -761,6 +789,7 @@ public final class MainActivity extends Activity {
             Ui.appear(artist, 1);
         }
         miniTitle.setText(cur == null ? "Очередь пуста" : name + " — " + cur.optString("artist"));
+        findWords(cur);
         String uri = cur == null ? "" : cur.optString("cover");
         if (!uri.equals(coverUri)) {
             coverUri = uri;
