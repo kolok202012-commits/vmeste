@@ -8,7 +8,8 @@ import android.view.View;
 /** Круглая кнопка с нарисованным значком. */
 final class IconButton extends View {
     static final int PLAY = 0, PAUSE = 1, NEXT = 2, PREV = 3, MIC = 4, PLUS = 5, CHAT = 6, SEND = 7,
-            QUEUE = 8, PEOPLE = 9, CHECK = 10, HEART = 11, SEARCH = 12, BELL = 13;
+            QUEUE = 8, PEOPLE = 9, CHECK = 10, HEART = 11, SEARCH = 12, BELL = 13,
+            REWIND = 14, FORWARD = 15, STAR = 16, SPEAKER = 17;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final boolean accent;
@@ -147,6 +148,32 @@ final class IconButton extends View {
                 p.moveTo(cx, cy + s * 0.9f);
                 p.cubicTo(cx - s * 1.8f, cy - s * 0.3f, cx - s * 0.6f, cy - s * 1.4f, cx, cy - s * 0.4f);
                 p.cubicTo(cx + s * 0.6f, cy - s * 1.4f, cx + s * 1.8f, cy - s * 0.3f, cx, cy + s * 0.9f);
+                break;
+            case FORWARD:
+                triangle(p, cx - s * 1.25f, cy, s * 1.25f, s * 0.8f);
+                triangle(p, cx, cy, s * 1.25f, s * 0.8f);
+                break;
+            case REWIND:
+                triangle(p, cx + s * 1.25f, cy, -s * 1.25f, s * 0.8f);
+                triangle(p, cx, cy, -s * 1.25f, s * 0.8f);
+                break;
+            case STAR:
+                for (int i = 0; i < 10; i++) {
+                    double angle = Math.PI * i / 5 - Math.PI / 2;
+                    float far = s * (i % 2 == 0 ? 1.15f : 0.5f);
+                    float x = cx + far * (float) Math.cos(angle), y = cy + far * (float) Math.sin(angle);
+                    if (i == 0) p.moveTo(x, y);
+                    else p.lineTo(x, y);
+                }
+                p.close();
+                break;
+            case SPEAKER:
+                p.addRect(cx - s * 0.8f, cy - s * 0.35f, cx - s * 0.2f, cy + s * 0.35f, Path.Direction.CW);
+                p.moveTo(cx - s * 0.3f, cy - s * 0.35f);
+                p.lineTo(cx + s * 0.35f, cy - s * 0.9f);
+                p.lineTo(cx + s * 0.35f, cy + s * 0.9f);
+                p.lineTo(cx - s * 0.3f, cy + s * 0.35f);
+                p.close();
                 break;
             case BELL:
                 p.addRoundRect(cx - s * 0.65f, cy - s * 0.8f, cx + s * 0.65f, cy + s * 0.5f, s * 0.65f, s * 0.65f,

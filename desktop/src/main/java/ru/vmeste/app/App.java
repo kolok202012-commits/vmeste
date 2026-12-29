@@ -122,6 +122,10 @@ public final class App extends Application {
         sky.setMinSize(0, 0);
         javafx.scene.canvas.Canvas forest = Look.forest(1920, 1200);
         sky.getChildren().add(forest);
+        // цвета обложки поверх леса
+        tint.prefWidthProperty().bind(sky.widthProperty());
+        tint.prefHeightProperty().bind(sky.heightProperty());
+        sky.getChildren().add(tint);
         Rectangle clip = new Rectangle();
         clip.widthProperty().bind(sky.widthProperty());
         clip.heightProperty().bind(sky.heightProperty());
@@ -272,6 +276,7 @@ public final class App extends Application {
         brand.setStyle("-fx-text-fill: #5ee6a0;");
         menu.getChildren().addAll(brand, label("@" + store.get("username"), "dim"), gap(10), label("Меню", "h2"));
         menuItem(menu, "home", Look.HOME, "Главная");
+        menuItem(menu, "now", Look.PLAY, "Сейчас играет");
         menuItem(menu, "search", Look.SEARCH, "Поиск");
         menuItem(menu, "likes", Look.HEART, "Мне нравится");
         menuItem(menu, "playlists", Look.LIST, "Плейлисты");
@@ -297,7 +302,8 @@ public final class App extends Application {
         HBox top = new HBox(14, menu, center, right);
         VBox.setVgrow(top, Priority.ALWAYS);
         status = label("", "dim");
-        VBox window = new VBox(10, top, status, playerBar());
+        bottomBar = playerBar();
+        VBox window = new VBox(10, top, status, bottomBar);
         window.getStyleClass().add("window");
         window.setPadding(new Insets(16));
         StackPane.setMargin(window, new Insets(22));
@@ -337,6 +343,8 @@ public final class App extends Application {
         empty.setMinSize(56, 56);
         empty.setMaxSize(56, 56);
         StackPane art = new StackPane(empty, barCover);
+        art.setStyle("-fx-cursor: hand;");
+        art.setOnMouseClicked(e -> show("now"));
         barTitle = label("Ничего не играет", "h2");
         barArtist = label("", "dim");
         VBox names = new VBox(2, barTitle, barArtist);
@@ -375,6 +383,7 @@ public final class App extends Application {
             if (session != null) session.setMic(!session.micOn());
         });
         Slider volume = new Slider(0, 1, 0.8);
+        loudness = volume;
         volume.setPrefWidth(110);
         volume.valueProperty().addListener((o, was, now) -> {
             if (session != null) session.volume = now.doubleValue();
@@ -410,7 +419,11 @@ public final class App extends Application {
             if (k.equals(id)) b.getStyleClass().add("on");
         });
         center.getChildren().clear();
+        // на странице плеера свои кнопки: нижняя полоса не нужна
+        bottomBar.setVisible(!id.equals("now"));
+        bottomBar.setManaged(!id.equals("now"));
         switch (id) {
+            case "now": center.getChildren().add(nowPage(nowSource())); break;
             case "search": searchPage(); break;
             case "likes": tracksPage("Мне нравится", api -> api.likedTracks()); break;
             case "playlists": playlistsPage(); break;
@@ -948,6 +961,7 @@ public final class App extends Application {
 
     private void progress() {
         chatPresence();
+        recolor();
         if (seek == null) return;
         Room r = session == null ? null : session.room;
         JSONObject cur = r == null ? null : r.current();
@@ -967,6 +981,102 @@ public final class App extends Application {
         if (!seek.isValueChanging() && !seek.isPressed()) seek.setValue(pos);
         barTime.setText(time(pos));
         barTotal.setText(time(dur));
+    }
+
+    // ---- сейчас играет ----
+
+    private Node nowPage(NowPane.Source source) {
+        NowPane pane = new NowPane(source);
+        VBox.setVgrow(pane, Priority.ALWAYS);
+        return pane;
+    }
+
+    private JSONObject current() {
+        return session == null ? null : session.room.current();
+    }
+
+    private NowPane.Source nowSource() {
+        loadLiked();
+        return new NowPane.Source() {
+            public JSONObject track() { return current(); }
+            public long position() { return session == null ? 0 : session.room.position(); }
+            public boolean playing() { return session != null && session.room.playing(); }
+            public void toggle() {
+                if (session == null) return;
+                if (session.room.playing()) session.room.pause();
+                else session.room.play();
+            }
+            public void next() { if (session != null) session.room.next(); }
+            public void prev() { if (session != null) session.room.prev(); }
+            public void seek(long to) { if (session != null) session.room.seek(to); }
+            public double volume() { return loudness.getValue(); }
+            public void volume(double v) { loudness.setValue(v); }
+            public boolean liked(String id) { return liked != null && liked.contains(id); }
+            public void like(String id) { toggleLike(id); }
+            public Image cover(String uri) { return image(uri); }
+            public Lyrics lyrics(JSONObject t) throws Exception {
+                return Lyrics.fetch(t.optString("title"), t.optString("artist"), t.optLong("dur"));
+            }
+        };
+    }
+
+    private void loadLiked() {
+        if (likedAsked || demo) return;
+        likedAsked = true;
+        String token = store.get("token");
+        work(() -> new Yandex(token).likedIds(), ids -> liked = ids, why -> likedAsked = false);
+    }
+
+    private void toggleLike(String id) {
+        if (liked == null) {
+            status.setText("Пока не получается, попробуйте чуть позже");
+            return;
+        }
+        boolean on = !liked.contains(id);
+        if (on) liked.add(id);
+        else liked.remove(id);
+        String token = store.get("token");
+        work(() -> {
+            new Yandex(token).setLiked(id, on);
+            return null;
+        }, x -> status.setText(on ? "Добавлено в «Мне нравится»" : "Убрано из «Мне нравится»"), why -> {
+            if (on) liked.remove(id);
+            else liked.add(id);
+            status.setText("Яндекс Музыка не приняла отметку");
+        });
+    }
+
+    /** Фон под цвета обложки играющей песни. */
+    private void recolor() {
+        JSONObject t = current();
+        String uri = t == null ? "" : t.optString("cover");
+        if (uri.equals(tintOf)) return;
+        Image image = uri.isEmpty() ? null : image(uri);
+        if (image != null && image.getProgress() < 1) return; // ещё грузится: в следующий раз
+        tintOf = uri;
+        paintTint(image);
+    }
+
+    private void paintTint(Image image) {
+        if (image == null || image.getPixelReader() == null) {
+            tint.setStyle("");
+            return;
+        }
+        int[] pixels = new int[256];
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                pixels[y * 16 + x] = image.getPixelReader()
+                        .getArgb((int) (x * image.getWidth() / 16), (int) (y * image.getHeight() / 16));
+            }
+        }
+        int[] c = Palette.of(pixels, 16, 16);
+        String top = String.format("#%06x", c[0] & 0xffffff), low = String.format("#%06x", c[1] & 0xffffff);
+        tint.setStyle("-fx-background-color: linear-gradient(to bottom right, " + top + " 0%, #0c0c0e 55%, "
+                + low + " 100%);");
+        FadeTransition fade = new FadeTransition(Duration.millis(900), tint);
+        fade.setFromValue(0.2);
+        fade.setToValue(0.92);
+        fade.play();
     }
 
     // ---- друзья ----
@@ -1324,6 +1434,12 @@ public final class App extends Application {
     // ---- ответ на сообщение ----
 
     private boolean dragging;
+    private Node bottomBar;
+    private Slider loudness;
+    private final Region tint = new Region();
+    private String tintOf = "";
+    private Set<String> liked;
+    private boolean likedAsked;
     private String shownConv = "";
     private int shownCount;
     private double shownScroll = 1;
@@ -1575,6 +1691,45 @@ public final class App extends Application {
 
     // ---- снимки экрана для проверки вида при сборке ----
 
+    /** Страница плеера с выдуманной песней и текстом, только для снимка. */
+    private void demoNow() {
+        javafx.scene.image.WritableImage art = new javafx.scene.image.WritableImage(200, 200);
+        for (int y = 0; y < 200; y++) {
+            for (int x = 0; x < 200; x++) {
+                boolean sun = Math.hypot(x - 100, y - 80) < 46;
+                art.getPixelWriter().setArgb(x, y, sun ? 0xFFFFC46B : 0xFF000000 | (200 - y * 3 / 5) << 16 | 40 << 8 | (60 + x / 4));
+            }
+        }
+        show("now");
+        center.getChildren().setAll(nowPage(new NowPane.Source() {
+            public JSONObject track() {
+                try {
+                    return new JSONObject().put("qid", "1").put("id", "1").put("title", "Огни на воде")
+                            .put("artist", "Тихий берег").put("dur", 198000).put("cover", "demo");
+                } catch (JSONException e) {
+                    return null;
+                }
+            }
+            public long position() { return 14200; }
+            public boolean playing() { return true; }
+            public void toggle() { }
+            public void next() { }
+            public void prev() { }
+            public void seek(long to) { }
+            public double volume() { return 0.4; }
+            public void volume(double v) { }
+            public boolean liked(String id) { return true; }
+            public void like(String id) { }
+            public Image cover(String uri) { return art; }
+            public Lyrics lyrics(JSONObject t) {
+                return Lyrics.parse("[00:02.00]Вечер тихо опускается на город\n[00:07.00]Фонари зажглись вдоль старой мостовой\n"
+                        + "[00:12.00]Мы идём с тобою рядом по дороге\n[00:17.00]И река несёт огни перед собой\n"
+                        + "[00:22.00]Это просто пример строки для снимка\n[00:27.00]Чтобы было видно, как выглядит текст", "", 198000);
+            }
+        }));
+        paintTint(art);
+    }
+
     private void shots(File dir) throws Exception {
         dir.mkdirs();
         store.set("username", "alex");
@@ -1613,6 +1768,7 @@ public final class App extends Application {
             center.getChildren().add(panel("Популярное", scroll(list)));
         });
         steps.add(() -> openChat(conv, "Маша"));
+        steps.add(this::demoNow);
         Timeline t = new Timeline();
         for (int i = 0; i < steps.size(); i++) {
             int n = i;

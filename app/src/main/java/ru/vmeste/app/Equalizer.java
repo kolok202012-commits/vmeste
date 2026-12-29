@@ -8,12 +8,23 @@ import android.view.View;
 /** Прыгающие столбики. */
 final class Equalizer extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final boolean moving;
+    private boolean moving;
 
     Equalizer(Context c, boolean moving) {
         super(c);
         this.moving = moving;
         paint.setColor(Ui.PINK);
+    }
+
+    void setMoving(boolean on) {
+        if (on == moving) return;
+        moving = on;
+        invalidate();
+    }
+
+    void color(int c) {
+        paint.setColor(c);
+        invalidate();
     }
 
     @Override protected void onDraw(Canvas canvas) {

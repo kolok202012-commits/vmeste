@@ -69,6 +69,21 @@ public final class Yandex {
         return resolve(items);
     }
 
+    /** Номера треков из «Мне нравится». */
+    public java.util.Set<String> likedIds() throws IOException, JSONException {
+        JSONArray items = result(request("/users/" + uid() + "/likes/tracks", null))
+                .getJSONObject("result").getJSONObject("library").getJSONArray("tracks");
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (int i = 0; i < items.length(); i++) out.add(items.getJSONObject(i).optString("id"));
+        return out;
+    }
+
+    /** Ставит или убирает «Мне нравится» в своём аккаунте. */
+    public void setLiked(String id, boolean on) throws IOException, JSONException {
+        request("/users/" + uid() + "/likes/tracks/" + (on ? "add-multiple" : "remove"),
+                "track-ids=" + URLEncoder.encode(id, "UTF-8"));
+    }
+
     public JSONArray search(String text) throws IOException, JSONException {
         JSONObject r = result(request("/search?type=track&page=0&text="
                 + URLEncoder.encode(text, "UTF-8"), null)).getJSONObject("result");

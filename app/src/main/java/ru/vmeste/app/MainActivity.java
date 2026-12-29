@@ -22,8 +22,12 @@ public final class MainActivity extends Activity {
     private String screen = "";
 
     private TextView info, title, artist, time, total, miniTitle, roomState;
-    private SeekBar bar;
-    private Vinyl vinyl;
+    private PillBar bar, loud;
+    private ImageView art;
+    private Equalizer wave;
+    private IconButton star;
+    private LyricsScreen lyricsScreen;
+    private java.util.Set<String> liked;
     private Backdrop backdrop;
     private IconButton[] tabIcons;
     private IconButton play, mic, miniPlay;
@@ -31,8 +35,7 @@ public final class MainActivity extends Activity {
     private View[] pages;
     private TextView[] tabs;
     private int tab;
-    private boolean dragging;
-    private QueueDrag drag;
+        private QueueDrag drag;
     private String drawnQueue = "", drawnPeople = "", coverUri = null;
     private final Set<String> shown = new HashSet<>();
     private Social social;
@@ -164,6 +167,11 @@ public final class MainActivity extends Activity {
         });
         sheet.button("Остаться", false, () -> { });
         sheet.show();
+    }
+
+    @Override protected void onDestroy() {
+        if (lyricsScreen != null) lyricsScreen.close();
+        super.onDestroy();
     }
 
     @Override protected void onStop() {
@@ -553,53 +561,148 @@ public final class MainActivity extends Activity {
         showTab(tab);
     }
 
-    private void buildPlayer(LinearLayout p, Room r) {
-        vinyl = new Vinyl(this);
-        p.addView(vinyl, Ui.params(this, -1, -2, 4));
-        title = Ui.bold(Ui.text(p, "", 24, Ui.TEXT));
-        title.setGravity(Gravity.CENTER);
-        title.setMaxLines(2);
-        artist = Ui.text(p, "", 16, Ui.DIM);
-        artist.setGravity(Gravity.CENTER);
+    /** Карточка плеера: обложка, название, полоса, кнопки и громкость. */
+    private void buildPlayer(LinearLayout page, Room r) {
+        page.setPadding(dp(16), dp(4), dp(16), dp(20));
+        LinearLayout p = Ui.column(this);
+        android.graphics.drawable.GradientDrawable glass = Ui.round(this, 0x2EFFFFFF, 36);
+        glass.setStroke(dp(1), 0x40FFFFFF);
+        p.setBackground(glass);
+        p.setPadding(dp(22), dp(22), dp(22), dp(18));
+        page.addView(p, Ui.params(this, -1, -2, 4));
 
-        bar = new SeekBar(this);
-        bar.setProgressTintList(ColorStateList.valueOf(Ui.PINK));
-        bar.setThumbTintList(ColorStateList.valueOf(Ui.TEXT));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(0x55FFFFFF));
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int v, boolean user) { }
-            @Override public void onStartTrackingTouch(SeekBar s) { dragging = true; }
-            @Override public void onStopTrackingTouch(SeekBar s) {
-                dragging = false;
-                if (room() != null) room().seek(s.getProgress());
-            }
-        });
-        p.addView(bar, Ui.params(this, -1, -2, 14));
+        art = new ImageView(this) {
+            @Override protected void onMeasure(int w, int h) { super.onMeasure(w, w); }
+        };
+        art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        art.setBackground(Ui.round(this, 0x55000000, 18));
+        art.setClipToOutline(true);
+        art.setContentDescription("Обложка");
+        p.addView(art, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout names = Ui.column(this);
+        title = Ui.bold(Ui.text(names, "", 21, Ui.TEXT));
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        artist = Ui.text(names, "", 17, 0x99FFFFFF);
+        artist.setSingleLine(true);
+        title.setPadding(0, 0, 0, 0);
+        artist.setPadding(0, 0, 0, 0);
+        head.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+        wave = new Equalizer(this, false);
+        wave.color(Ui.TEXT);
+        head.addView(wave, new LinearLayout.LayoutParams(dp(30), dp(22)));
+        p.addView(head, Ui.params(this, -1, -2, 20));
+
+        bar = new PillBar(this, "Перемотка", v -> { if (room() != null) room().seek(v); });
+        p.addView(bar, Ui.params(this, -1, -2, 8));
         LinearLayout times = new LinearLayout(this);
-        times.setPadding(dp(14), 0, dp(14), 0);
-        time = Ui.text(times, "0:00", 12, Ui.DIM);
+        time = Ui.text(times, "0:00", 13, 0x99FFFFFF);
         time.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        total = Ui.text(times, "0:00", 12, Ui.DIM);
+        total = Ui.text(times, "-0:00", 13, 0x99FFFFFF);
         p.addView(times);
 
         LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER);
-        p.addView(row, Ui.params(this, -1, -2, 8));
-        round(row, new IconButton(this, IconButton.PREV, false, "Назад",
-                () -> { if (room() != null) room().prev(); }), 68);
-        play = new IconButton(this, IconButton.PLAY, true, "Играть или пауза", this::togglePlay);
-        round(row, play, 96);
-        round(row, new IconButton(this, IconButton.NEXT, false, "Дальше",
-                () -> { if (room() != null) room().next(); }), 68);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        p.addView(row, Ui.params(this, -1, -2, 4));
+        star = flat(row, IconButton.STAR, "Мне нравится", this::toggleLike, 48);
+        star.tint(0x88FFFFFF);
+        flat(row, IconButton.REWIND, "Назад", () -> { if (room() != null) room().prev(); }, 68);
+        play = flat(row, IconButton.PLAY, "Играть или пауза", this::togglePlay, 84);
+        flat(row, IconButton.FORWARD, "Дальше", () -> { if (room() != null) room().next(); }, 68);
+        flat(row, IconButton.PLUS, "Добавить треки", this::chooseSource, 48);
+
+        LinearLayout sound = new LinearLayout(this);
+        sound.setGravity(Gravity.CENTER_VERTICAL);
+        android.media.AudioManager audio = getSystemService(android.media.AudioManager.class);
+        flat(sound, IconButton.SPEAKER, "Тише", () -> audio.adjustStreamVolume(
+                android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, 0), 30);
+        loud = new PillBar(this, "Громкость", v ->
+                audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, v, 0));
+        sound.addView(loud, new LinearLayout.LayoutParams(0, -2, 1));
+        flat(sound, IconButton.SPEAKER, "Громче", () -> audio.adjustStreamVolume(
+                android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, 0), 44);
+        p.addView(sound, Ui.params(this, -1, -2, 10));
 
         LinearLayout extra = new LinearLayout(this);
         extra.setGravity(Gravity.CENTER);
-        p.addView(extra, Ui.params(this, -1, -2, 6));
-        round(extra, new IconButton(this, IconButton.CHAT, false, "Чат комнаты", () -> openRoomChat(r)), 64);
+        p.addView(extra, Ui.params(this, -1, -2, 10));
+        round(extra, new IconButton(this, IconButton.CHAT, false, "Чат комнаты", () -> openRoomChat(r)), 54);
+        TextView words = Ui.bold(new TextView(this));
+        words.setText("≡  Текст");
+        words.setTextSize(17);
+        words.setTextColor(Ui.TEXT);
+        words.setGravity(Gravity.CENTER);
+        words.setBackground(Ui.ripple(Ui.round(this, 0x2EFFFFFF, 30)));
+        words.setOnClickListener(v -> {
+            lyricsScreen = new LyricsScreen(this, this::room);
+            lyricsScreen.show();
+        });
+        Ui.springy(words);
+        extra.addView(words, new LinearLayout.LayoutParams(dp(140), dp(50)));
         mic = new IconButton(this, IconButton.MIC, false, "Микрофон", this::toggleMic);
-        round(extra, mic, 72);
-        round(extra, new IconButton(this, IconButton.PLUS, false, "Добавить треки", this::chooseSource), 64);
-        Ui.appearChildren(p);
+        round(extra, mic, 58);
+        Ui.appearChildren(page);
+        loadLiked();
+    }
+
+    private IconButton flat(LinearLayout row, int icon, String name, Runnable click, int size) {
+        IconButton b = new IconButton(this, icon, false, name, click);
+        b.flat();
+        // крайние кнопки и середина делят ширину так, чтобы всё влезало на узком экране
+        LinearLayout.LayoutParams p = size >= 48 ? new LinearLayout.LayoutParams(0, dp(size), size)
+                : new LinearLayout.LayoutParams(dp(size), dp(size));
+        row.addView(b, p);
+        return b;
+    }
+
+    private void loadLiked() {
+        String token = prefs.getString("token", "");
+        io.execute(() -> {
+            try {
+                java.util.Set<String> ids = new Yandex(token).likedIds();
+                main.post(() -> {
+                    liked = ids;
+                    showLiked();
+                });
+            } catch (Exception ignored) { } // нет связи: звезда просто не подсвечена
+        });
+    }
+
+    private void showLiked() {
+        Room r = room();
+        JSONObject cur = r == null ? null : r.current();
+        boolean on = liked != null && cur != null && liked.contains(cur.optString("id"));
+        if (star != null) star.tint(on ? 0xFFFFD54A : 0x88FFFFFF);
+    }
+
+    private void toggleLike() {
+        Room r = room();
+        JSONObject cur = r == null ? null : r.current();
+        if (cur == null || liked == null) {
+            toast("Пока не получается, попробуйте чуть позже");
+            return;
+        }
+        String id = cur.optString("id"), token = prefs.getString("token", "");
+        boolean on = !liked.contains(id);
+        if (on) liked.add(id);
+        else liked.remove(id);
+        showLiked();
+        io.execute(() -> {
+            try {
+                new Yandex(token).setLiked(id, on);
+                main.post(() -> toast(on ? "Добавлено в «Мне нравится»" : "Убрано из «Мне нравится»"));
+            } catch (Exception e) {
+                main.post(() -> {
+                    if (on) liked.remove(id);
+                    else liked.add(id);
+                    showLiked();
+                    toast("Яндекс Музыка не приняла отметку");
+                });
+            }
+        });
     }
 
     private void round(LinearLayout row, View v, int size) {
@@ -652,14 +755,18 @@ public final class MainActivity extends Activity {
         String uri = cur == null ? "" : cur.optString("cover");
         if (!uri.equals(coverUri)) {
             coverUri = uri;
-            Vinyl target = vinyl;
-            Covers.load(uri, 400, b -> {
+            ImageView target = art;
+            Covers.load(uri, 600, b -> {
                 if (!uri.equals(coverUri)) return;
-                target.setCover(b);
+                target.setImageBitmap(b);
                 backdrop.follow(b);
             });
         }
-        vinyl.setSpinning(r.playing());
+        wave.setMoving(r.playing());
+        // на паузе обложка чуть уменьшается
+        float size = r.playing() ? 1f : 0.93f;
+        art.animate().scaleX(size).scaleY(size).setDuration(280).start();
+        showLiked();
         int icon = r.playing() ? IconButton.PAUSE : IconButton.PLAY;
         play.setIcon(icon);
         miniPlay.setIcon(icon);
@@ -1132,10 +1239,12 @@ public final class MainActivity extends Activity {
         JSONObject cur = r.current();
         long dur = cur == null ? 0 : cur.optLong("dur");
         long pos = Math.max(0, Math.min(r.position(), dur));
-        bar.setMax((int) dur);
-        if (!dragging) bar.setProgress((int) pos);
+        bar.set((int) pos, (int) dur);
         time.setText(mmss(pos));
-        total.setText(mmss(dur));
+        total.setText("-" + mmss(dur - pos));
+        android.media.AudioManager audio = getSystemService(android.media.AudioManager.class);
+        loud.set(audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC),
+                audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
     }
 
     // ---- выбор треков ----
