@@ -396,18 +396,11 @@ public final class PlayerService extends Service {
     private void loadCover(String uri) {
         coverUri = uri;
         cover = null;
-        // обложки берём только с серверов Яндекса
-        if (!uri.startsWith("avatars.yandex.net/")) return;
-        io.execute(() -> {
-            try (InputStream in = new URL("https://" + uri.replace("%%", "400x400")).openStream()) {
-                Bitmap b = BitmapFactory.decodeStream(in);
-                main.post(() -> {
-                    if (room != null && uri.equals(coverUri)) {
-                        cover = b;
-                        updateNotification();
-                    }
-                });
-            } catch (Exception ignored) { }
+        Covers.load(uri, 400, b -> {
+            if (room != null && b != null && uri.equals(coverUri)) {
+                cover = b;
+                updateNotification();
+            }
         });
     }
 

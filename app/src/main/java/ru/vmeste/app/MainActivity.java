@@ -50,6 +50,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Covers.report = text -> android.widget.Toast.makeText(getApplicationContext(), text,
+                android.widget.Toast.LENGTH_LONG).show();
         prefs = getSharedPreferences("app", MODE_PRIVATE);
         io.execute(this::loadIdentity);
         if (state == null && !prefs.getBoolean("setupDone", false)) askPermissions();
@@ -572,13 +574,20 @@ public final class MainActivity extends Activity {
         page.addView(p, Ui.params(this, -1, -2, 4));
 
         art = new ImageView(this) {
-            @Override protected void onMeasure(int w, int h) { super.onMeasure(w, w); }
+            @Override protected void onMeasure(int w, int h) {
+                // квадрат, но не выше четверти с небольшим экрана: кнопки под ним должны помещаться
+                int side = Math.min(MeasureSpec.getSize(w),
+                        Math.round(getResources().getDisplayMetrics().heightPixels * 0.27f));
+                setMeasuredDimension(side, side);
+            }
         };
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
         art.setBackground(Ui.round(this, 0x55000000, 18));
         art.setClipToOutline(true);
         art.setContentDescription("Обложка");
-        p.addView(art, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams square = new LinearLayout.LayoutParams(-1, -2);
+        square.gravity = Gravity.CENTER_HORIZONTAL;
+        p.addView(art, square);
 
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
@@ -594,10 +603,10 @@ public final class MainActivity extends Activity {
         wave = new Equalizer(this, false);
         wave.color(Ui.TEXT);
         head.addView(wave, new LinearLayout.LayoutParams(dp(30), dp(22)));
-        p.addView(head, Ui.params(this, -1, -2, 20));
+        p.addView(head, Ui.params(this, -1, -2, 12));
 
         bar = new PillBar(this, "Перемотка", v -> { if (room() != null) room().seek(v); });
-        p.addView(bar, Ui.params(this, -1, -2, 8));
+        p.addView(bar, Ui.params(this, -1, -2, 2));
         LinearLayout times = new LinearLayout(this);
         time = Ui.text(times, "0:00", 13, 0x99FFFFFF);
         time.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
@@ -606,7 +615,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        p.addView(row, Ui.params(this, -1, -2, 4));
+        p.addView(row, Ui.params(this, -1, -2, 0));
         star = flat(row, IconButton.STAR, "Мне нравится", this::toggleLike, 48);
         star.tint(0x88FFFFFF);
         flat(row, IconButton.REWIND, "Назад", () -> { if (room() != null) room().prev(); }, 68);
@@ -624,11 +633,11 @@ public final class MainActivity extends Activity {
         sound.addView(loud, new LinearLayout.LayoutParams(0, -2, 1));
         flat(sound, IconButton.SPEAKER, "Громче", () -> audio.adjustStreamVolume(
                 android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, 0), 44);
-        p.addView(sound, Ui.params(this, -1, -2, 10));
+        p.addView(sound, Ui.params(this, -1, -2, 2));
 
         LinearLayout extra = new LinearLayout(this);
         extra.setGravity(Gravity.CENTER);
-        p.addView(extra, Ui.params(this, -1, -2, 10));
+        p.addView(extra, Ui.params(this, -1, -2, 4));
         round(extra, new IconButton(this, IconButton.CHAT, false, "Чат комнаты", () -> openRoomChat(r)), 54);
         TextView words = Ui.bold(new TextView(this));
         words.setText("≡  Текст");
