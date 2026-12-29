@@ -133,15 +133,20 @@ final class Presence {
                 JSONObject all = (JSONObject) value;
                 for (Iterator<String> i = all.keys(); i.hasNext(); ) {
                     String uid = i.next();
-                    typingEvent("/" + uid, all.opt(uid));
+                    Object t = all.opt(uid);
+                    // в снимке бывают старые отметки: их отсеиваем по времени
+                    if (t instanceof Number && now() - ((Number) t).longValue() < TYPING_MS) mark(uid);
                 }
             }
             return;
         }
-        String uid = path.substring(1);
-        long t = value instanceof Number ? ((Number) value).longValue() : 0;
-        if (now() - t < TYPING_MS) typing.put(uid, System.currentTimeMillis() + TYPING_MS);
-        else typing.remove(uid);
+        // отдельное событие приходит в момент набора: часы устройства тут не важны
+        if (value instanceof Number) mark(path.substring(1));
+        else typing.remove(path.substring(1));
+    }
+
+    private static void mark(String uid) {
+        typing.put(uid, System.currentTimeMillis() + TYPING_MS);
     }
 
     static boolean isTyping(String uid) {

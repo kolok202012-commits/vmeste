@@ -40,6 +40,8 @@ public final class Room implements Mqtt.Listener {
     private JSONArray members = new JSONArray();
     private final Set<String> talking = new LinkedHashSet<>();
     private boolean connected, closed;
+    private final Map<String, String> typerNames = new LinkedHashMap<>();
+    private final Map<String, Long> typerUntil = new HashMap<>();
 
     public Room(boolean host, String code, String name, String myId, String myPub, Crypto crypto, Mqtt mqtt,
                 Clock clock, Executor exec, Listener listener) {
@@ -108,6 +110,48 @@ public final class Room implements Mqtt.Listener {
         command(msg("chat", "text", text, "id", UUID.randomUUID().toString()));
     }
     public void mic(boolean on) { command(msg("mic", "on", on)); }
+    public void typing(boolean on) { command(msg("typing", "on", on)); }
+
+    /** «Аня печатает…» для чата комнаты; пусто, если никто не набирает. */
+    public String typingText() {
+        List<String> who = new ArrayList<>();
+        for (Map.Entry<String, String> e : typerNames.entrySet()) {
+            if (typerUntil.get(e.getKey()) > clock.now()) who.add(e.getValue());
+        }
+        if (who.isEmpty()) return "";
+        return String.join(", ", who) + (who.size() == 1 ? " печатает…" : " печатают…");
+    }
+
+    private void noteTyping(String from, String who, boolean on) {
+        if (from.equals(myId)) return;
+        if (on) {
+            typerNames.put(from, who);
+            typerUntil.put(from, clock.now() + Presence.TYPING_MS);
+        } else {
+            typerNames.remove(from);
+        }
+    }
+
+    /** Очередь и место в ней: чтобы комната пережила выход создателя. */
+    public String snapshot() {
+        try {
+            return new JSONObject().put("queue", queue).put("index", index).put("pos", position()).toString();
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Вызывает создатель до start(); комната открывается на паузе. */
+    public void restore(String saved) {
+        if (!host || saved.isEmpty()) return;
+        try {
+            JSONObject o = new JSONObject(saved);
+            queue = o.getJSONArray("queue");
+            index = queue.length() == 0 ? -1 : Math.max(0, Math.min(o.getInt("index"), queue.length() - 1));
+            pos = index < 0 ? 0 : Math.max(0, o.optLong("pos"));
+            playing = false;
+        } catch (JSONException ignored) { } // повреждённая запись: комната начнётся пустой
+    }
 
     private JSONObject msg(String type, Object... kv) {
         try {
@@ -162,6 +206,14 @@ public final class Room implements Mqtt.Listener {
                             .put("text", text).put("t", now));
                     publish("/state", new JSONObject().put("messages", one));
                     listener.onChat(one);
+                    return;
+                }
+                case "typing": {
+                    String who = c.optString("from");
+                    if (!who.equals(myId) && !people.containsKey(who)) return;
+                    noteTyping(who, c.optString("name"), c.optBoolean("on"));
+                    publish("/state", new JSONObject().put("typing", new JSONObject().put("from", who)
+                            .put("name", c.optString("name")).put("on", c.optBoolean("on"))));
                     return;
                 }
                 case "mic": {
@@ -322,6 +374,7 @@ public final class Room implements Mqtt.Listener {
     private void drop(String id) {
         people.remove(id);
         talking.remove(id);
+        typerNames.remove(id);
     }
 
     private JSONArray talkingList() {
@@ -388,6 +441,11 @@ public final class Room implements Mqtt.Listener {
                 JSONArray messages = o.optJSONArray("messages");
                 if (messages != null) {
                     listener.onChat(messages);
+                    return;
+                }
+                JSONObject typing = o.optJSONObject("typing");
+                if (typing != null) {
+                    noteTyping(typing.optString("from"), typing.optString("name"), typing.optBoolean("on"));
                     return;
                 }
                 if (o.getString("sid").equals(sid) && o.getLong("seq") < seq) return;

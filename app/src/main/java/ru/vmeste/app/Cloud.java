@@ -296,6 +296,7 @@ public final class Cloud {
         c.setConnectTimeout(15000);
         c.setReadTimeout(75000); // сервер шлёт keep-alive каждые 30 секунд
         c.setRequestProperty("Accept", "text/event-stream");
+        c.setRequestProperty("Accept-Encoding", "identity"); // сжатие задерживает события
         return c;
     }
 

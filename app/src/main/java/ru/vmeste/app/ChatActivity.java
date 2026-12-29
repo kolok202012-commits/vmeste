@@ -31,6 +31,14 @@ public final class ChatActivity extends Activity {
 
     private final Runnable statusTick = new Runnable() {
         @Override public void run() {
+            if (friendUid.isEmpty()) {
+                Room room = chatRoom();
+                String typers = room == null ? "" : room.typingText();
+                if (!typers.contentEquals(status.getText())) status.setText(typers);
+                status.setVisibility(typers.isEmpty() ? View.GONE : View.VISIBLE);
+                main.postDelayed(this, 700);
+                return;
+            }
             Presence.State s = Presence.of(friendUid);
             String text = Presence.isTyping(friendUid) ? "печатает…" : s.text();
             if (!text.contentEquals(status.getText())) status.setText(text);
@@ -235,16 +243,25 @@ public final class ChatActivity extends Activity {
 
     /** Отмечает «печатает» не чаще раза в три секунды; пустое поле снимает отметку. */
     private void typed(String text) {
-        if (friendUid.isEmpty()) return;
+        Room room = chatRoom();
+        if (friendUid.isEmpty() && room == null) return;
         long now = System.currentTimeMillis();
         if (text.isEmpty()) {
             if (typingSent == 0) return;
             typingSent = 0;
-            background(c -> Presence.stopTyping(c, friendUid));
+            if (room != null) room.typing(false);
+            else background(c -> Presence.stopTyping(c, friendUid));
         } else if (now - typingSent > 3000) {
             typingSent = now;
-            background(c -> Presence.typing(c, friendUid));
+            if (room != null) room.typing(true);
+            else background(c -> Presence.typing(c, friendUid));
         }
+    }
+
+    /** Комната этого чата, если мы сейчас в ней. */
+    private Room chatRoom() {
+        Room room = PlayerService.self == null ? null : PlayerService.self.room;
+        return room != null && conv.equals("r:" + room.code) ? room : null;
     }
 
     private interface CloudTask { void run(Cloud c) throws Exception; }
@@ -539,6 +556,8 @@ public final class ChatActivity extends Activity {
         if (!friendUid.isEmpty()) {
             Online.now();
             listenTyping();
+            main.post(statusTick);
+        } else if (conv.startsWith("r:")) {
             main.post(statusTick);
         }
         getSystemService(NotificationManager.class).cancel(conv.hashCode());

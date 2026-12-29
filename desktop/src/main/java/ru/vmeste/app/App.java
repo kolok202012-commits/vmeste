@@ -101,6 +101,7 @@ public final class App extends Application {
 
     @Override public void stop() {
         if (session != null) session.close();
+        Rooms.flush();
         if (!demo) store.goodbye();
         store.stop();
         System.exit(0);
@@ -453,10 +454,79 @@ public final class App extends Application {
         hero.getStyleClass().add("hero");
         hero.setPadding(new Insets(28));
         center.getChildren().addAll(label(hello + ", " + store.get("name"), "h1"), hero);
+        roomsPanel();
         VBox queue = new VBox(2);
         VBox box = panel("Очередь", scroll(queue));
         center.getChildren().add(box);
         fillQueue(queue);
+    }
+
+    private List<Rooms.Entry> myRooms; // null: ещё не загружены
+    private String roomsAccount = "";
+    private boolean roomsLoading;
+
+    /** Мои комнаты: войти обратно или удалить. */
+    private void roomsPanel() {
+        if (demo) return;
+        if (myRooms == null) {
+            loadRooms();
+            return;
+        }
+        if (myRooms.isEmpty()) return;
+        VBox box = new VBox(6);
+        for (Rooms.Entry r : myRooms) {
+            boolean here = session != null && session.room.code.equals(r.code);
+            Label name = label(r.text() + (here ? " · вы здесь" : ""), "");
+            HBox line = new HBox(10, name);
+            line.setAlignment(Pos.CENTER_LEFT);
+            if (!here) {
+                line.getChildren().addAll(button("Войти", "primary", () -> join(r.code, true)),
+                        button("Удалить", "", () -> deleteRoom(r.code)));
+            }
+            box.getChildren().add(line);
+        }
+        VBox panel = new VBox(8, label("Мои комнаты (" + myRooms.size() + " из " + Rooms.LIMIT + ")", "h2"), box);
+        panel.getStyleClass().add("glass");
+        panel.setPadding(new Insets(14));
+        center.getChildren().add(panel);
+    }
+
+    private void loadRooms() {
+        if (roomsLoading) return;
+        roomsLoading = true;
+        String token = store.get("token");
+        Rooms.writer.execute(() -> {
+            List<Rooms.Entry> found = new ArrayList<>();
+            String account = "";
+            try {
+                account = new Yandex(token).accountId();
+                found = Rooms.list(store.cloud(), account);
+            } catch (Exception ignored) { } // нет связи: попробуем после следующего входа или выхода
+            List<Rooms.Entry> result = found;
+            String id = account;
+            Platform.runLater(() -> {
+                roomsLoading = false;
+                myRooms = result;
+                roomsAccount = id;
+                if (page.equals("home") && store.signedIn()) show("home");
+            });
+        });
+    }
+
+    private void deleteRoom(String code) {
+        if (!confirm("Комната", "Удалить комнату " + code + "? Очередь этой комнаты пропадёт.")) return;
+        String account = roomsAccount;
+        Rooms.writer.execute(() -> {
+            try {
+                Rooms.delete(store.cloud(), account, code);
+                Platform.runLater(() -> {
+                    myRooms = null;
+                    if (page.equals("home")) show("home");
+                });
+            } catch (Exception e) {
+                Platform.runLater(() -> status.setText("Нет связи, комната не удалена"));
+            }
+        });
     }
 
     private void roomPage() {
@@ -483,7 +553,8 @@ public final class App extends Application {
         }
         HBox head = new HBox(12, label("Комната", "h1"), copy, button("Выйти из комнаты", "", () -> leave()));
         head.setAlignment(Pos.CENTER_LEFT);
-        center.getChildren().addAll(head, people, conversation("r:" + r.code, null));
+        roomTyping = label(r.typingText(), "dim");
+        center.getChildren().addAll(head, people, roomTyping, conversation("r:" + r.code, null));
     }
 
     private interface Load { JSONArray run(Yandex api) throws Exception; }
@@ -799,6 +870,10 @@ public final class App extends Application {
                 // при перерисовке текст возвращается в поле без фокуса: это не набор
                 if (!uid.isEmpty() && (input.isFocused() || now.isEmpty())) typed(uid, now);
             });
+        } else {
+            input.textProperty().addListener((o, was, now) -> {
+                if (input.isFocused() || now.isEmpty()) typedInRoom(now);
+            });
         }
         ContextMenu stickers = new ContextMenu();
         HBox grid = new HBox(6);
@@ -866,6 +941,7 @@ public final class App extends Application {
             if (session != null) session.close();
             session = s;
             store.inRoom = true;
+            myRooms = null;
             status.setText("");
             show("home");
         }, why -> status.setText("Не получилось: " + why));
@@ -878,6 +954,7 @@ public final class App extends Application {
         session.close();
         session = null;
         store.inRoom = false;
+        myRooms = null;
         show("home");
         progress();
         return true;
@@ -928,7 +1005,7 @@ public final class App extends Application {
 
     private String barQid = null;
 
-    private Label chatStatus;
+    private Label chatStatus, roomTyping;
     private Button chatJoin;
     private String chatUid = "";
     private long typingSent;
@@ -952,6 +1029,20 @@ public final class App extends Application {
         }
     }
 
+    private long roomTypingSent;
+
+    private void typedInRoom(String text) {
+        if (session == null) return;
+        long now = System.currentTimeMillis();
+        if (text.trim().isEmpty()) {
+            if (roomTypingSent != 0) session.room.typing(false);
+            roomTypingSent = 0;
+        } else if (now - roomTypingSent > 3000) {
+            roomTypingSent = now;
+            session.room.typing(true);
+        }
+    }
+
     private void askJoin(JSONObject friend) {
         work(() -> {
             store.send(friend, "join", "");
@@ -961,6 +1052,7 @@ public final class App extends Application {
 
     private void progress() {
         chatPresence();
+        if (roomTyping != null && session != null) roomTyping.setText(session.room.typingText());
         recolor();
         if (seek == null) return;
         Room r = session == null ? null : session.room;
@@ -1229,6 +1321,7 @@ public final class App extends Application {
     private void logout() {
         if (!confirm("Выход", "Выйти из аккаунта? Чаты вернутся после входа.")) return;
         if (!leave()) return;
+        myRooms = null;
         store.goodbye();
         store.signOut();
         store.set("token", "");

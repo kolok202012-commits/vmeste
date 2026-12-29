@@ -392,6 +392,10 @@ public final class MainActivity extends Activity {
                 () -> start(Crypto.newRoomCode(), name, true));
         create.setBackground(Ui.ripple(Ui.round(this, 0x66000000, 30)));
 
+        LinearLayout mine = Ui.card(p);
+        mine.setVisibility(View.GONE); // появится, когда есть сохранённые комнаты
+        loadRooms(mine, name);
+
         LinearLayout join = Ui.card(p);
         Ui.bold(Ui.text(join, "Есть код от друга?", 19, Ui.TEXT));
         EditText code = Ui.input(join, "Код комнаты", 12);
@@ -414,6 +418,45 @@ public final class MainActivity extends Activity {
         tile(second, IconButton.PREV, "Выйти", this::confirmLogout);
         info = Ui.text(p, PlayerService.status, 14, Ui.PINK);
         Ui.appearChildren(p);
+    }
+
+    /** Мои комнаты: войти обратно или удалить. */
+    private void loadRooms(LinearLayout card, EditText name) {
+        String token = prefs.getString("token", "");
+        Rooms.writer.execute(() -> {
+            try {
+                Cloud cloud = Account.cloud(this);
+                if (cloud == null) return;
+                String account = new Yandex(token).accountId();
+                java.util.List<Rooms.Entry> rooms = Rooms.list(cloud, account);
+                main.post(() -> drawRooms(card, name, account, rooms));
+            } catch (Exception ignored) { } // нет связи: список появится в следующий раз
+        });
+    }
+
+    private void drawRooms(LinearLayout card, EditText name, String account, java.util.List<Rooms.Entry> rooms) {
+        card.removeAllViews();
+        card.setVisibility(rooms.isEmpty() ? View.GONE : View.VISIBLE);
+        if (rooms.isEmpty()) return;
+        Ui.bold(Ui.text(card, "Мои комнаты (" + rooms.size() + " из " + Rooms.LIMIT + ")", 19, Ui.TEXT));
+        for (Rooms.Entry r : rooms) {
+            Ui.text(card, r.text(), 15, Ui.TEXT);
+            Ui.button(card, "Войти", true, () -> start(r.code, name, true));
+            Ui.button(card, "Удалить", false, () -> {
+                Sheet sheet = new Sheet(this, "Удалить комнату " + r.code + "?", false);
+                sheet.message("Очередь этой комнаты пропадёт.");
+                sheet.button("Удалить", true, () -> Rooms.writer.execute(() -> {
+                    try {
+                        Rooms.delete(Account.cloud(this), account, r.code);
+                        main.post(() -> loadRooms(card, name));
+                    } catch (Exception e) {
+                        main.post(() -> toast("Нет связи, комната не удалена"));
+                    }
+                }));
+                sheet.button("Отмена", false, () -> { });
+                sheet.show();
+            });
+        }
     }
 
     private void confirmLogout() {

@@ -37,6 +37,9 @@ public final class Yandex {
         return account.optString("displayName", account.optString("login", "Я"));
     }
 
+    /** Номер аккаунта Яндекса: по нему считается лимит комнат. */
+    String accountId() throws IOException, JSONException { return uid(); }
+
     private String uid() throws IOException, JSONException {
         if (uid == null) checkAccount();
         return uid;

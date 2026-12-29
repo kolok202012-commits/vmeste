@@ -27,6 +27,7 @@ final class Session {
     });
     private final Timeline timer;
 
+    private final Rooms.Keeper keeper;
     private MediaPlayer player;
     private String loadedQid = "";
     private boolean ready, wantMic, closed;
@@ -73,6 +74,14 @@ final class Session {
                     }
                 });
         room.myUid = uid;
+        if (host) {
+            Cloud cloud = store.cloud();
+            String account = api.accountId();
+            room.restore(Rooms.open(cloud, account, code));
+            keeper = new Rooms.Keeper(cloud, account, room);
+        } else {
+            keeper = null;
+        }
         voice = new PcVoice(crypto, new Mqtt(BROKER, PORT, true), me);
         timer = new Timeline(new KeyFrame(Duration.millis(300), e -> tick()));
         timer.setCycleCount(Animation.INDEFINITE);
@@ -99,6 +108,7 @@ final class Session {
 
     private void tick() {
         room.tick();
+        if (keeper != null) keeper.tick();
         if (wantMic && !room.talking(room.myId) && System.currentTimeMillis() - micAsked > 3000) {
             micAsked = System.currentTimeMillis();
             room.mic(true);
@@ -198,6 +208,7 @@ final class Session {
 
     void close() {
         closed = true;
+        if (keeper != null) keeper.save();
         timer.stop();
         release();
         voice.close();

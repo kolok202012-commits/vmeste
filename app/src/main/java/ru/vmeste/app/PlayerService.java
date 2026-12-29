@@ -28,6 +28,7 @@ public final class PlayerService extends Service {
     static String status = "";
 
     Room room;
+    private Rooms.Keeper keeper;
     Voice voice;
     private boolean wantMic, micForeground;
     private long micAsked;
@@ -63,6 +64,7 @@ public final class PlayerService extends Service {
         @Override public void run() {
             if (room != null) {
                 room.tick();
+                if (keeper != null) keeper.tick();
                 syncVoice();
                 syncPlayer();
             }
@@ -138,6 +140,10 @@ public final class PlayerService extends Service {
                 api.checkAccount();
                 clock.sync();
                 Crypto crypto = new Crypto(code);
+                Cloud cloud = host ? Account.cloud(this) : null;
+                if (host && cloud == null) throw new IllegalStateException("войдите в аккаунт заново");
+                String account = host ? api.accountId() : "";
+                String stored = host ? Rooms.open(cloud, account, code) : "";
                 main.post(() -> {
                     if (mine != generation || self != this) return;
                     yandex = api;
@@ -150,6 +156,8 @@ public final class PlayerService extends Service {
                         }
                     });
                     room.myUid = getSharedPreferences("app", MODE_PRIVATE).getString("uid", "");
+                    room.restore(stored);
+                    keeper = host ? new Rooms.Keeper(cloud, account, room) : null;
                     room.start();
                     voice = new Voice(crypto, new Mqtt(BROKER, BROKER_PORT, true), id);
                     audio.requestAudioFocus(focus);
@@ -160,6 +168,9 @@ public final class PlayerService extends Service {
                 main.post(() -> {
                     if (mine != generation) return;
                     status = "Не получилось: " + e.getMessage();
+                    if (Rooms.FULL.equals(e.getMessage())) {
+                        android.widget.Toast.makeText(this, Rooms.FULL, android.widget.Toast.LENGTH_LONG).show();
+                    }
                     changed();
                     stopSelf();
                 });
@@ -456,6 +467,8 @@ public final class PlayerService extends Service {
         micForeground = false;
         if (voice != null) voice.close();
         voice = null;
+        if (keeper != null) keeper.save();
+        keeper = null;
         if (room != null) room.close();
         room = null;
     }
