@@ -123,9 +123,27 @@ public final class Yandex {
                     .put("explicit", "explicit".equals(t.optString("contentWarning")))
                     .put("id", t.getString("id")).put("title", t.optString("title"))
                     .put("artist", artists.toString()).put("dur", t.optLong("durationMs"))
-                    .put("cover", t.optString("coverUri")));
+                    .put("cover", cover(t, album)));
         }
         return out;
+    }
+
+    /** Обложка трека, а если у него своей нет, то альбома. */
+    private static String cover(JSONObject track, JSONObject album) {
+        String[] found = {track.optString("coverUri"), track.optString("ogImage"),
+                album == null ? "" : album.optString("coverUri"), album == null ? "" : album.optString("ogImage")};
+        for (String uri : found) {
+            if (!uri.isEmpty() && !uri.equals("null")) return uri;
+        }
+        return "";
+    }
+
+    /** "сервер/путь" без https://, если это картинка с сервера Яндекса, иначе "". */
+    static String coverPath(String uri) {
+        if (uri.startsWith("https://")) uri = uri.substring(8);
+        else if (uri.startsWith("//")) uri = uri.substring(2);
+        int slash = uri.indexOf('/');
+        return slash > 0 && uri.substring(0, slash).matches("[a-z0-9.-]+\\.yandex\\.net") ? uri : "";
     }
 
     /** Временная ссылка на поток для своего аккаунта с Плюсом. */

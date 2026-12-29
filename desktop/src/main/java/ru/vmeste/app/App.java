@@ -1331,8 +1331,9 @@ public final class App extends Application {
 
     private Image image(String uri) {
         // обложки берём только с серверов Яндекса
-        if (!uri.startsWith("avatars.yandex.net/")) return null;
-        return covers.computeIfAbsent(uri, u -> new Image("https://" + u.replace("%%", "200x200"), true));
+        String path = Yandex.coverPath(uri);
+        if (path.isEmpty()) return null;
+        return covers.computeIfAbsent(path, u -> new Image("https://" + u.replace("%%", "200x200"), true));
     }
 
     private Node cover(String uri, double size) {

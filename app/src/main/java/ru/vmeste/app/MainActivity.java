@@ -50,8 +50,6 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        Covers.report = text -> android.widget.Toast.makeText(getApplicationContext(), text,
-                android.widget.Toast.LENGTH_LONG).show();
         prefs = getSharedPreferences("app", MODE_PRIVATE);
         io.execute(this::loadIdentity);
         if (state == null && !prefs.getBoolean("setupDone", false)) askPermissions();
@@ -749,7 +747,9 @@ public final class MainActivity extends Activity {
         String state = !r.connected() ? "Нет связи, переподключаемся…"
                 : !r.hostOnline() ? "Ждём создателя комнаты… Проверьте код."
                 : "Участников: " + r.members().length();
-        roomState.setText(PlayerService.status.isEmpty() ? state : state + "\n" + PlayerService.status);
+        if (!PlayerService.status.isEmpty()) state += "\n" + PlayerService.status;
+        if (!Covers.problem.isEmpty()) state += "\n" + Covers.problem;
+        roomState.setText(state);
         updatePeople(r);
 
         JSONObject cur = r.current();

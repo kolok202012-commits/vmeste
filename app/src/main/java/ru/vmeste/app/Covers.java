@@ -7,29 +7,29 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.*;
 import java.util.concurrent.*;
-import java.util.function.Consumer;
 
 /** Загрузка обложек с серверов Яндекса с небольшим кэшем. */
 final class Covers {
     interface Done { void set(Bitmap b); }
 
-    /** Куда сообщить, что обложки не грузятся: причина нужна, чтобы это чинить. */
-    static Consumer<String> report;
-    private static boolean reported;
+    /** Почему последняя обложка не показалась; "" если всё в порядке. Видно на экране комнаты. */
+    static String problem = "";
 
-    private static final String[] HOSTS = {"avatars.yandex.net/", "avatars.mds.yandex.net/"};
     private static final LruCache<String, Bitmap> cache = new LruCache<>(60);
     private static final ExecutorService io = Executors.newFixedThreadPool(4);
     private static final Handler main = new Handler(Looper.getMainLooper());
 
     static void load(String uri, int size, Done done) {
-        if (!uri.startsWith(HOSTS[0])) {
+        String path = Yandex.coverPath(uri).replace("%%", size + "x" + size);
+        if (path.isEmpty()) {
+            problem = uri.isEmpty() ? "Яндекс не прислал адрес обложки"
+                    : "Незнакомый адрес обложки: " + uri.substring(0, Math.min(60, uri.length()));
             done.set(null);
             return;
         }
-        String path = uri.substring(HOSTS[0].length()).replace("%%", size + "x" + size);
         Bitmap ready = cache.get(path);
         if (ready != null) {
+            problem = "";
             done.set(ready);
             return;
         }
@@ -37,14 +37,13 @@ final class Covers {
             try {
                 Bitmap b = fetch(path);
                 cache.put(path, b);
-                main.post(() -> done.set(b));
-            } catch (Exception e) {
                 main.post(() -> {
-                    if (reported || report == null) return;
-                    reported = true;
-                    report.accept("Обложки не загружаются: " + e.getClass().getSimpleName()
-                            + " " + e.getMessage());
+                    problem = "";
+                    done.set(b);
                 });
+            } catch (Exception e) {
+                main.post(() -> problem = "Обложка не загрузилась: " + e.getClass().getSimpleName()
+                        + " " + e.getMessage());
             }
         });
     }
@@ -52,9 +51,10 @@ final class Covers {
     /** Сетевой вызов: сначала основной адрес, при неудаче запасной. */
     static Bitmap fetch(String path) throws IOException {
         IOException failed = null;
-        for (String host : HOSTS) {
+        String rest = path.substring(path.indexOf('/') + 1);
+        for (String address : new String[]{path, "avatars.mds.yandex.net/" + rest}) {
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL("https://" + host + path).openConnection();
+                HttpURLConnection c = (HttpURLConnection) new URL("https://" + address).openConnection();
                 // без ограничения одна зависшая картинка задерживает все остальные
                 c.setConnectTimeout(7000);
                 c.setReadTimeout(10000);
