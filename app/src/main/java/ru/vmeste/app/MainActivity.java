@@ -637,7 +637,7 @@ public final class MainActivity extends Activity {
         words.setGravity(Gravity.CENTER);
         words.setBackground(Ui.ripple(Ui.round(this, 0x2EFFFFFF, 30)));
         words.setOnClickListener(v -> {
-            lyricsScreen = new LyricsScreen(this, this::room);
+            lyricsScreen = new LyricsScreen(this, () -> room());
             lyricsScreen.show();
         });
         Ui.springy(words);
