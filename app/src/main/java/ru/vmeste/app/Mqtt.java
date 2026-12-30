@@ -21,7 +21,7 @@ public final class Mqtt {
     private volatile boolean closed;
     private volatile Socket socket;
     private volatile OutputStream out;
-    private String topic;
+    private String[] topics;
     private Listener listener;
 
     public Mqtt(String host, int port, boolean tls) {
@@ -30,8 +30,10 @@ public final class Mqtt {
         this.tls = tls;
     }
 
-    public void start(String subscribeTopic, Listener l) {
-        topic = subscribeTopic;
+    public void start(String subscribeTopic, Listener l) { start(l, subscribeTopic); }
+
+    public void start(Listener l, String... subscribeTopics) {
+        topics = subscribeTopics;
         listener = l;
         Thread t = new Thread(this::loop, "mqtt");
         t.setDaemon(true);
@@ -123,8 +125,10 @@ public final class Mqtt {
                 ByteArrayOutputStream sub = new ByteArrayOutputStream();
                 sub.write(0);
                 sub.write(1);
-                string(sub, topic);
-                sub.write(0);
+                for (String topic : topics) {
+                    string(sub, topic);
+                    sub.write(0);
+                }
                 o.write(packet(0x82, sub.toByteArray()));
                 o.flush();
                 out = o;

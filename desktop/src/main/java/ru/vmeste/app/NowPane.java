@@ -47,6 +47,9 @@ final class NowPane extends HBox {
     private final ScrollPane scroll = new ScrollPane(lines);
     private final List<FlowPane> views = new ArrayList<>();
     private final Timeline clock;
+    private final AnimationTimer frames;
+    private long frameAt, position;
+    private double glow; // проявление подсветки слова
     private Lyrics lyrics = new Lyrics();
     private String qid = null;
     private int line = -2, word = -2;
@@ -103,6 +106,14 @@ final class NowPane extends HBox {
         clock = new Timeline(new KeyFrame(Duration.millis(60), e -> tick()));
         clock.setCycleCount(Animation.INDEFINITE);
         clock.play();
+        frames = new AnimationTimer() {
+            @Override public void handle(long now) {
+                double dt = frameAt == 0 ? 16 : Math.min(64, (now - frameAt) / 1e6);
+                frameAt = now;
+                if (getScene() != null) follow(dt);
+            }
+        };
+        frames.start();
         tick();
     }
 
@@ -111,6 +122,7 @@ final class NowPane extends HBox {
         if (getScene() != null) attached = true;
         else if (attached) {
             clock.stop();
+            frames.stop();
             return;
         }
         JSONObject t = source.track();
@@ -127,7 +139,6 @@ final class NowPane extends HBox {
         ((SVGPath) star.getGraphic()).setFill(javafx.scene.paint.Color.web(on ? "#ffd54a" : "#ffffff88"));
         Image image = t == null ? null : source.cover(t.optString("cover"));
         if (art.getImage() != image) art.setImage(image);
-        follow(pos);
     }
 
     private void load(String id, JSONObject t) {
@@ -196,10 +207,11 @@ final class NowPane extends HBox {
         scroll.setVvalue(0);
     }
 
-    private void follow(long pos) {
-        if (!lyrics.synced || views.isEmpty()) return;
-        int now = lyrics.lineAt(pos);
-        int spoken = now < 0 ? -1 : Lyrics.wordAt(lyrics.lines.get(now), pos);
+    private void follow(double dt) {
+        JSONObject t = source.track();
+        if (t == null || !lyrics.synced || views.isEmpty()) return;
+        position = Math.max(0, Math.min(source.position(), t.optLong("dur")));
+        int now = lyrics.lineAt(position);
         if (now != line) {
             if (line >= 0 && line < views.size()) {
                 FlowPane old = views.get(line);
@@ -215,19 +227,7 @@ final class NowPane extends HBox {
                 fade(views.get(now), 1);
             }
         }
-        if (now >= 0 && spoken != word) {
-            word = spoken;
-            Lyrics.Line l = lyrics.lines.get(now);
-            // какое по счёту слово строки звучит: отметки времени и подписи делятся по пробелам
-            int index = -1;
-            if (spoken >= 0) index = (int) l.text.substring(0, (int) l.words.get(spoken)[1]).chars()
-                    .filter(c -> c == ' ').count();
-            List<Node> words = views.get(now).getChildren();
-            for (int i = 0; i < words.size(); i++) {
-                words.get(i).setStyle(style(24, true, index >= 0 && i > index ? 0.7 : 1)
-                        + (i == index ? "-fx-background-color: rgba(255,255,255,0.4); -fx-background-radius: 6;" : ""));
-            }
-        }
+        if (now >= 0) paint(lyrics.lines.get(now), views.get(now).getChildren(), dt);
         if (System.currentTimeMillis() - touched > 4000) {
             double room = lines.getHeight() - scroll.getViewportBounds().getHeight();
             if (room <= 0) return;
@@ -236,8 +236,32 @@ final class NowPane extends HBox {
                     - scroll.getViewportBounds().getHeight() * 0.4;
             double target = Math.max(0, Math.min(1, want / room));
             double gap = target - scroll.getVvalue();
-            scroll.setVvalue(Math.abs(gap) < 0.002 ? target : scroll.getVvalue() + gap / 6);
+            // шаг зависит от длины кадра, поэтому движение ровное при любой частоте
+            scroll.setVvalue(Math.abs(gap) * room < 0.5 ? target : scroll.getVvalue() + gap * (1 - Math.exp(-dt / 170)));
         }
+    }
+
+    /** Спетые слова белые, звучащее заливается слева направо. */
+    private void paint(Lyrics.Line l, List<Node> words, double dt) {
+        int spoken = Lyrics.wordAt(l, position);
+        // какое по счёту слово строки звучит: отметки времени и подписи делятся по пробелам
+        int index = spoken < 0 ? -1 : (int) l.text.substring(0, (int) l.words.get(spoken)[1]).chars()
+                .filter(c -> c == ' ').count();
+        if (index != word) {
+            word = index;
+            glow = 0;
+            for (int i = 0; i < words.size(); i++) {
+                words.get(i).setStyle(style(24, true, index >= 0 && i > index ? 0.5 : 1));
+            }
+        }
+        if (index < 0 || index >= words.size()) return;
+        glow += (1 - glow) * (1 - Math.exp(-dt / 90));
+        double done = Lyrics.progress(l, spoken, position) * 100;
+        words.get(index).setStyle(String.format(Locale.ROOT,
+                "-fx-font-size: 24px; -fx-font-weight: bold;"
+                        + "-fx-text-fill: linear-gradient(to right, white %.1f%%, rgba(255,255,255,0.5) %.1f%%);"
+                        + "-fx-background-color: rgba(255,255,255,%.3f); -fx-background-radius: 8;",
+                done, done, 0.3 * glow));
     }
 
     private static void fade(Node n, double to) {

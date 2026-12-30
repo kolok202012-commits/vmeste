@@ -5,8 +5,9 @@ import java.util.concurrent.Executor;
 import org.json.*;
 
 /**
- * Комната. Создатель хранит состояние и применяет команды, остальные шлют ему команды
- * и повторяют полученное состояние. Все методы вызываются в одном потоке (exec).
+ * Комната. Ведущий хранит состояние и применяет команды, остальные шлют ему команды
+ * и повторяют полученное состояние. Сначала ведёт создатель; если он вышел или пропал,
+ * ведущим становится следующий по порядку входа. Все методы вызываются в одном потоке (exec).
  */
 public final class Room implements Mqtt.Listener {
     public interface Listener {
@@ -18,7 +19,10 @@ public final class Room implements Mqtt.Listener {
     static final long LEAD_TRACK = 2500, LEAD_SHORT = 500;
     static final int MAX_QUEUE = 200, HISTORY_BATCH = 100;
 
-    public final boolean host;
+    static final long SILENCE = 12000, NEXT_IN_LINE = 8000, CLAIM_WAIT = 4500;
+    private boolean host; // веду ли комнату сейчас
+    private boolean claiming; // возвращаюсь в свою комнату и смотрю, ведёт ли её кто-то
+    private long term = 1, connectedAt; // term растёт с каждой передачей: старый ведущий уступает
     public final String code, name;
     public final String myId;
     String myUid = ""; // аккаунт: чтобы участники могли добавить меня в друзья
@@ -59,10 +63,11 @@ public final class Room implements Mqtt.Listener {
         else sid = "";
     }
 
-    public void start() { mqtt.start(crypto.topic + (host ? "/cmd" : "/state"), this); }
+    public void start() { mqtt.start(this, crypto.topic + "/cmd", crypto.topic + "/state"); }
 
     public void close() {
         if (!host && connected) command(msg("bye"));
+        if (host && connected && !people.isEmpty()) handOver();
         closed = true;
         mqtt.close();
     }
@@ -70,6 +75,8 @@ public final class Room implements Mqtt.Listener {
     // ---- чтение состояния ----
 
     public boolean connected() { return connected; }
+    public boolean leading() { return host; }
+    public boolean claiming() { return claiming; }
     public boolean hostOnline() { return host || clock.now() - lastFromHost < 15000; }
     public JSONArray queue() { return queue; }
     public JSONArray members() { return members; }
@@ -141,7 +148,7 @@ public final class Room implements Mqtt.Listener {
         }
     }
 
-    /** Вызывает создатель до start(); комната открывается на паузе. */
+    /** Вызывает создатель до start(). Если комнату уже ведут, он войдёт обычным участником. */
     public void restore(String saved) {
         if (!host || saved.isEmpty()) return;
         try {
@@ -150,7 +157,69 @@ public final class Room implements Mqtt.Listener {
             index = queue.length() == 0 ? -1 : Math.max(0, Math.min(o.getInt("index"), queue.length() - 1));
             pos = index < 0 ? 0 : Math.max(0, o.optLong("pos"));
             playing = false;
+            host = false;
+            claiming = true;
+            sid = "";
+            members = new JSONArray();
         } catch (JSONException ignored) { } // повреждённая запись: комната начнётся пустой
+    }
+
+    // ---- передача комнаты ----
+
+    /** Беру комнату на себя; участники остаются в прежнем порядке. */
+    private void lead(String gone) {
+        host = true;
+        claiming = false;
+        sid = UUID.randomUUID().toString().substring(0, 8);
+        seq = 0;
+        people.clear();
+        seen.clear();
+        for (int i = 0; i < members.length(); i++) {
+            JSONObject p = members.optJSONObject(i);
+            String id = p.optString("id");
+            if (id.equals(myId) || id.equals(gone)) continue;
+            people.put(id, p);
+            seen.put(id, clock.now());
+        }
+        talking.remove(gone);
+        typerNames.remove(gone);
+        refreshMembers();
+        changed();
+    }
+
+    /** Уступаю другому ведущему: его передача новее. */
+    private void follow() {
+        host = false;
+        people.clear();
+        seen.clear();
+        lastHello = 0;
+    }
+
+    /** Уходя, отдаю состояние без себя: первый в списке берёт комнату. */
+    private void handOver() {
+        JSONArray rest = new JSONArray();
+        for (JSONObject p : people.values()) rest.put(p);
+        talking.remove(myId);
+        members = rest;
+        seq++;
+        try {
+            publish("/state", state().put("left", true));
+        } catch (JSONException ignored) { }
+    }
+
+    /** Моё место в очереди на ведущего: 0 у того, кто зашёл сразу после него. */
+    private int place() {
+        for (int i = 1; i < members.length(); i++) {
+            if (myId.equals(members.optJSONObject(i).optString("id"))) return i - 1;
+        }
+        return members.length();
+    }
+
+    private JSONObject state() throws JSONException {
+        return new JSONObject().put("sid", sid).put("seq", seq).put("term", term)
+                .put("queue", queue).put("index", index).put("playing", playing)
+                .put("pos", pos).put("at", at).put("members", members)
+                .put("talking", talkingList());
     }
 
     private JSONObject msg(String type, Object... kv) {
@@ -392,10 +461,7 @@ public final class Room implements Mqtt.Listener {
     private void broadcast() {
         lastPublish = clock.now();
         try {
-            publish("/state", new JSONObject().put("sid", sid).put("seq", seq)
-                    .put("queue", queue).put("index", index).put("playing", playing)
-                    .put("pos", pos).put("at", at).put("members", members)
-                    .put("talking", talkingList()));
+            publish("/state", state());
         } catch (JSONException ignored) { }
     }
 
@@ -423,34 +489,59 @@ public final class Room implements Mqtt.Listener {
             } else if (now - lastPublish > 4000) {
                 broadcast();
             }
-        } else if (connected && now - lastHello > (lastFromHost == 0 ? 2000 : 8000)) {
-            lastHello = now;
-            publish("/cmd", msg("hello"));
+        } else if (connected) {
+            if (claiming && now - connectedAt > CLAIM_WAIT) {
+                lead("");
+                return;
+            }
+            // ведущий молчит: комнату берут по очереди, в порядке входа
+            if (!claiming && lastFromHost != 0 && now - lastFromHost > SILENCE + NEXT_IN_LINE * place()) {
+                term++;
+                lead(members.length() > 0 ? members.optJSONObject(0).optString("id") : "");
+                return;
+            }
+            if (now - lastHello > (lastFromHost == 0 ? 2000 : 8000)) {
+                lastHello = now;
+                publish("/cmd", msg("hello"));
+            }
         }
     }
 
     @Override public void onMessage(String topic, byte[] payload) {
         exec.execute(() -> {
             if (closed) return;
+            boolean command = topic.endsWith("/cmd");
+            if (command ? !host : !topic.endsWith("/state")) return;
             try {
                 JSONObject o = new JSONObject(crypto.open(payload));
-                if (host) {
+                if (command) {
                     apply(o);
                     return;
                 }
                 JSONArray messages = o.optJSONArray("messages");
                 if (messages != null) {
-                    listener.onChat(messages);
+                    if (!host) listener.onChat(messages);
                     return;
                 }
                 JSONObject typing = o.optJSONObject("typing");
                 if (typing != null) {
-                    noteTyping(typing.optString("from"), typing.optString("name"), typing.optBoolean("on"));
+                    if (!host) noteTyping(typing.optString("from"), typing.optString("name"), typing.optBoolean("on"));
                     return;
                 }
-                if (o.getString("sid").equals(sid) && o.getLong("seq") < seq) return;
-                sid = o.getString("sid");
+                String from = o.getString("sid");
+                long round = o.optLong("term");
+                if (host) {
+                    // двое ведут одну комнату (например, после обрыва связи): остаётся один
+                    if (from.equals(sid) || round < term || (round == term && from.compareTo(sid) > 0)) return;
+                    follow();
+                } else if (from.equals(sid) ? o.getLong("seq") < seq
+                        : round < term && clock.now() - lastFromHost < SILENCE / 2) {
+                    return;
+                }
+                sid = from;
+                term = round;
                 seq = o.getLong("seq");
+                claiming = false;
                 queue = o.getJSONArray("queue");
                 index = o.getInt("index");
                 playing = o.getBoolean("playing");
@@ -461,6 +552,12 @@ public final class Room implements Mqtt.Listener {
                 JSONArray who = o.getJSONArray("talking");
                 for (int i = 0; i < who.length(); i++) talking.add(who.optString(i));
                 lastFromHost = clock.now();
+                if (o.optBoolean("left") && members.length() > 0
+                        && myId.equals(members.optJSONObject(0).optString("id"))) {
+                    term++;
+                    lead("");
+                    return;
+                }
                 listener.onRoomChanged();
             } catch (Exception ignored) {
                 // чужое или повреждённое сообщение
@@ -473,7 +570,12 @@ public final class Room implements Mqtt.Listener {
             if (closed) return;
             connected = up;
             lastHello = 0;
-            if (up && host) broadcast();
+            if (up) {
+                connectedAt = clock.now();
+                // пока не было связи, молчание ведущего не считается
+                if (lastFromHost != 0) lastFromHost = clock.now();
+                if (host) broadcast();
+            }
             listener.onRoomChanged();
         });
     }

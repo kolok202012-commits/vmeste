@@ -45,6 +45,15 @@ final class Lyrics {
         return found;
     }
 
+    /** Какая часть слова уже спета, 0..1. */
+    static float progress(Line line, int word, long pos) {
+        long[] w = line.words.get(word);
+        long next = word + 1 < line.words.size() ? line.words.get(word + 1)[0] : line.end;
+        // перед паузой слово не тянется всю паузу
+        long length = Math.max(1, Math.min(next - w[0], 250 * (w[2] - w[1]) + 200));
+        return Math.max(0, Math.min(1, (pos - w[0]) / (float) length));
+    }
+
     private static final Pattern STAMP = Pattern.compile("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?\\]");
     private static final Pattern WORD_STAMP = Pattern.compile("<(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?>");
 

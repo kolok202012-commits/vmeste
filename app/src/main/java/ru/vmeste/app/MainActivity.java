@@ -816,7 +816,8 @@ public final class MainActivity extends Activity {
     private void updateRoom() {
         Room r = room();
         String state = !r.connected() ? "Нет связи, переподключаемся…"
-                : !r.hostOnline() ? "Ждём создателя комнаты… Проверьте код."
+                : r.claiming() ? "Открываем комнату…"
+                : !r.hostOnline() ? "Ждём, кто откроет комнату… Проверьте код."
                 : "Участников: " + r.members().length();
         if (!PlayerService.status.isEmpty()) state += "\n" + PlayerService.status;
         if (!Covers.problem.isEmpty()) state += "\n" + Covers.problem;

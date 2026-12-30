@@ -2,14 +2,13 @@ package ru.vmeste.app;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.animation.ValueAnimator;
 import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.text.SpannableString;
-import android.text.style.BackgroundColorSpan;
-import android.text.style.ForegroundColorSpan;
 import android.view.*;
+import android.view.animation.PathInterpolator;
 import android.widget.*;
 import java.util.*;
 import java.util.function.Supplier;
@@ -25,11 +24,14 @@ final class LyricsScreen {
     private final LinearLayout list;
     private final IconButton play;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final List<TextView> views = new ArrayList<>();
+    private final List<LyricLine> views = new ArrayList<>();
     private Lyrics lyrics = new Lyrics();
     private String qid = null, cover = "";
-    private int line = -2, word = -2;
+    private int line = -2, scrolledTo = -2;
+    private boolean playing;
     private long touched;
+    private ValueAnimator glide;
+    private final Runnable frame = this::tick;
 
     LyricsScreen(Activity a, Supplier<Room> room) {
         activity = a;
@@ -67,6 +69,8 @@ final class LyricsScreen {
         scroll.setFadingEdgeLength(dp(90));
         scroll.setOnTouchListener((v, e) -> {
             touched = SystemClock.uptimeMillis(); // читают сами: пока не перематываем
+            scrolledTo = -2;
+            if (glide != null) glide.cancel();
             return false;
         });
         list = Ui.column(a);
@@ -86,7 +90,11 @@ final class LyricsScreen {
         page.addView(play, p);
 
         dialog.setContentView(base);
-        dialog.setOnDismissListener(d -> main.removeCallbacksAndMessages(null));
+        dialog.setOnDismissListener(d -> {
+            main.removeCallbacksAndMessages(null);
+            scroll.removeCallbacks(frame);
+            if (glide != null) glide.cancel();
+        });
     }
 
     private int dp(int v) { return Ui.dp(activity, v); }
@@ -109,9 +117,12 @@ final class LyricsScreen {
         org.json.JSONObject cur = r.current();
         String now = cur == null ? "" : cur.optString("qid");
         if (!now.equals(qid)) load(now, cur);
-        play.setIcon(r.playing() ? IconButton.PAUSE : IconButton.PLAY);
+        if (r.playing() != playing) {
+            playing = r.playing();
+            play.setIcon(playing ? IconButton.PAUSE : IconButton.PLAY);
+        }
         follow(r.position());
-        main.postDelayed(this::tick, 60);
+        scroll.postOnAnimation(frame); // каждый кадр: заливка слов идёт без рывков
     }
 
     private void load(String id, org.json.JSONObject track) {
@@ -157,14 +168,17 @@ final class LyricsScreen {
             return;
         }
         lyrics = found;
-        line = word = -2;
+        line = scrolledTo = -2;
         touched = 0;
         list.removeAllViews();
         views.clear();
         if (!found.synced) Ui.text(list, "Для этой песни нет времени строк: только текст", 13, Ui.DIM);
         for (Lyrics.Line l : found.lines) {
-            TextView v = Ui.bold(Ui.text(list, l.text.isEmpty() ? "♪" : l.text, 25, Ui.TEXT));
-            v.setPadding(dp(10), dp(10), dp(10), dp(10));
+            LyricLine v = new LyricLine(activity, l);
+            v.setTextSize(25);
+            v.setTextColor(Ui.TEXT);
+            Ui.bold(v);
+            v.setPadding(dp(10), dp(10), dp(24), dp(10));
             v.setAlpha(found.synced ? 0.35f : 0.85f);
             v.setPivotX(0);
             if (found.synced) {
@@ -173,6 +187,7 @@ final class LyricsScreen {
                     if (room.get() != null) room.get().seek(l.start);
                 });
             }
+            list.addView(v);
             views.add(v);
         }
         Ui.text(list, "Текст: LRCLIB", 12, Ui.DIM).setPadding(dp(10), dp(24), 0, 0);
@@ -182,44 +197,34 @@ final class LyricsScreen {
     private void follow(long pos) {
         if (!lyrics.synced || views.isEmpty()) return;
         int now = lyrics.lineAt(pos);
-        int spoken = now < 0 ? -1 : Lyrics.wordAt(lyrics.lines.get(now), pos);
         if (now != line) {
-            if (line >= 0 && line < views.size()) {
-                TextView old = views.get(line);
-                old.setText(lyrics.lines.get(line).text.isEmpty() ? "♪" : lyrics.lines.get(line).text);
-                old.setBackground(null);
-                old.animate().alpha(0.35f).scaleX(1f).scaleY(1f).setDuration(250).start();
-            }
+            if (line >= 0 && line < views.size()) emphasize(views.get(line), false);
             line = now;
-            word = -2;
-            if (now >= 0) {
-                TextView v = views.get(now);
-                v.setBackground(Ui.round(activity, 0x1FFFFFFF, 14));
-                v.animate().alpha(1f).scaleX(1.03f).scaleY(1.03f).setDuration(250).start();
-            }
+            if (now >= 0) emphasize(views.get(now), true);
         }
-        if (now >= 0 && spoken != word) {
-            word = spoken;
-            paint(views.get(now), lyrics.lines.get(now), spoken);
-        }
-        if (SystemClock.uptimeMillis() - touched > 4000) {
-            TextView v = views.get(Math.max(0, now));
-            int target = Math.max(0, v.getTop() + v.getHeight() / 2 - scroll.getHeight() * 2 / 5);
-            int gap = target - scroll.getScrollY();
-            // плавно догоняем нужную строку
-            if (gap != 0) scroll.scrollBy(0, Math.abs(gap) < 6 ? gap : gap / 6);
+        if (now >= 0) views.get(now).at(pos);
+        int want = Math.max(0, now);
+        if (want != scrolledTo && SystemClock.uptimeMillis() - touched > 4000) {
+            TextView v = views.get(want);
+            if (v.getHeight() == 0 || scroll.getHeight() == 0) return; // ещё не разложено
+            scrolledTo = want;
+            glideTo(Math.max(0, v.getTop() + v.getHeight() / 2 - scroll.getHeight() * 2 / 5));
         }
     }
 
-    private void paint(TextView v, Lyrics.Line l, int spoken) {
-        if (l.text.isEmpty()) return;
-        SpannableString s = new SpannableString(l.text);
-        if (spoken >= 0) {
-            long[] w = l.words.get(spoken);
-            s.setSpan(new BackgroundColorSpan(0x66FFFFFF), (int) w[1], (int) w[2], 0);
-            // слова, до которых ещё не дошли, чуть бледнее
-            s.setSpan(new ForegroundColorSpan(0xB0FFFFFF), (int) w[2], s.length(), 0);
-        }
-        v.setText(s);
+    private void emphasize(LyricLine v, boolean on) {
+        v.setActive(on);
+        v.animate().alpha(on ? 1f : 0.35f).scaleX(on ? 1.04f : 1f).scaleY(on ? 1.04f : 1f)
+                .setDuration(420).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    }
+
+    /** Одно мягкое движение к нужной строке: разгон и торможение. */
+    private void glideTo(int target) {
+        if (glide != null) glide.cancel();
+        glide = ValueAnimator.ofInt(scroll.getScrollY(), target);
+        glide.setDuration(650);
+        glide.setInterpolator(new PathInterpolator(0.3f, 0f, 0.2f, 1f));
+        glide.addUpdateListener(a -> scroll.scrollTo(0, (Integer) a.getAnimatedValue()));
+        glide.start();
     }
 }
