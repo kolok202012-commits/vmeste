@@ -56,6 +56,11 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Receiving room invitations from friends" />
         </service>
+        <provider
+            android:name=".PhotoProvider"
+            android:authorities="${applicationId}.photo"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <receiver android:name=".Installer" android:exported="false" />
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter>

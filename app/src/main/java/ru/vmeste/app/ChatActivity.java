@@ -321,7 +321,8 @@ public final class ChatActivity extends Activity {
                 org.json.JSONObject m = new org.json.JSONObject().put("type", "join").put("code", "")
                         .put("name", prefs.getString("name", "Гость")).put("username", Account.username(this))
                         .put("push", prefs.getString("push", ""));
-                InboxService.self.send(f, m, () -> toast("Запрос отправлен. Ждите приглашения"),
+                JoinRequests.asked(this, f.optString("pub"));
+                InboxService.self.send(f, m, () -> toast("Запрос отправлен. Ждём ответа"),
                         () -> toast("Не отправилось, проверьте связь"));
             } catch (org.json.JSONException e) {
                 throw new IllegalStateException(e);
@@ -467,7 +468,8 @@ public final class ChatActivity extends Activity {
 
     private void attach() {
         Sheet s = new Sheet(this, "Отправить", false);
-        s.button("Фото", true, () -> pick("image/*", 1));
+        s.button("Сфотографировать", true, this::shoot);
+        s.button("Фото из галереи", false, () -> pick("image/*", 1));
         s.button("Видео (до 8 МБ)", false, () -> pick("video/*", 2));
         LinearLayout line = null;
         for (int i = 0; i < Media.STICKERS.length; i++) {
@@ -490,6 +492,23 @@ public final class ChatActivity extends Activity {
         s.show();
     }
 
+    private static final int SHOT = 3;
+
+    /** Снимает камерой телефона и сразу отправляет в чат. */
+    private void shoot() {
+        PhotoProvider.file(this).delete();
+        android.net.Uri target = PhotoProvider.uri(this);
+        Intent camera = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, target)
+                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        camera.setClipData(android.content.ClipData.newRawUri("", target));
+        try {
+            startActivityForResult(camera, SHOT);
+        } catch (ActivityNotFoundException e) {
+            toast("На телефоне нет приложения камеры");
+        }
+    }
+
     private void pick(String type, int request) {
         try {
             startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType(type), request);
@@ -499,9 +518,11 @@ public final class ChatActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
-        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        if (result != RESULT_OK) return;
+        // камера пишет снимок в наш файл и ничего не возвращает
+        android.net.Uri uri = request == SHOT ? PhotoProvider.uri(this) : data == null ? null : data.getData();
+        if (uri == null || request == SHOT && PhotoProvider.file(this).length() == 0) return;
         toast("Отправляем файл…");
-        android.net.Uri uri = data.getData();
         boolean video = request == 2;
         new Thread(() -> {
             try {
@@ -551,6 +572,7 @@ public final class ChatActivity extends Activity {
         super.onStart();
         ChatStore.open = conv;
         ChatStore.listener = () -> runOnUiThread(this::refresh);
+        InboxService.chatListener = m -> JoinRequests.show(this, m);
         InboxService.visible++;
         InboxService.start(this);
         if (!friendUid.isEmpty()) {
@@ -567,6 +589,7 @@ public final class ChatActivity extends Activity {
     @Override protected void onStop() {
         ChatStore.open = "";
         ChatStore.listener = null;
+        InboxService.chatListener = null;
         generation++;
         java.net.HttpURLConnection c = typingStream;
         if (c != null) new Thread(c::disconnect).start();

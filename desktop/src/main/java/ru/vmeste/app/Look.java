@@ -22,6 +22,8 @@ final class Look {
     static final String PERSON = "M12 3a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM3 21c0-4 4-6 9-6s9 2 9 6z";
     static final String PLUS = "M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z";
 
+    static final String STAR = "M12 2l3 7 7 .6-5.3 4.7 1.6 7.2L12 17.7 5.7 21.5l1.6-7.2L2 9.6 9 9z";
+
     static SVGPath icon(String path, double size) {
         SVGPath p = new SVGPath();
         p.setContent(path);

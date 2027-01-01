@@ -30,6 +30,7 @@ public final class MainActivity extends Activity {
     private TextView words;
     private String wordsFor;
     private java.util.Set<String> liked;
+    private int likedChanges; // чтобы перерисовать звёзды в очереди
     private Backdrop backdrop;
     private IconButton[] tabIcons;
     private IconButton play, mic, miniPlay;
@@ -743,7 +744,7 @@ public final class MainActivity extends Activity {
                 java.util.Set<String> ids = new Yandex(token).likedIds();
                 main.post(() -> {
                     liked = ids;
-                    showLiked();
+                    likedChanged();
                 });
             } catch (Exception ignored) { } // нет связи: звезда просто не подсвечена
         });
@@ -756,18 +757,30 @@ public final class MainActivity extends Activity {
         if (star != null) star.tint(on ? 0xFFFFD54A : 0x88FFFFFF);
     }
 
+    /** Список понравившихся изменился: обновить и плеер, и звёзды в очереди. */
+    private void likedChanged() {
+        likedChanges++;
+        showLiked();
+        Room r = room();
+        if (r != null && drag != null) updateQueue(r);
+    }
+
     private void toggleLike() {
         Room r = room();
         JSONObject cur = r == null ? null : r.current();
-        if (cur == null || liked == null) {
+        toggleLike(cur == null ? "" : cur.optString("id"));
+    }
+
+    private void toggleLike(String id) {
+        if (id.isEmpty() || liked == null) {
             toast("Пока не получается, попробуйте чуть позже");
             return;
         }
-        String id = cur.optString("id"), token = prefs.getString("token", "");
+        String token = prefs.getString("token", "");
         boolean on = !liked.contains(id);
         if (on) liked.add(id);
         else liked.remove(id);
-        showLiked();
+        likedChanged();
         io.execute(() -> {
             try {
                 new Yandex(token).setLiked(id, on);
@@ -776,7 +789,7 @@ public final class MainActivity extends Activity {
                 main.post(() -> {
                     if (on) liked.remove(id);
                     else liked.add(id);
-                    showLiked();
+                    likedChanged();
                     toast("Яндекс Музыка не приняла отметку");
                 });
             }
@@ -903,7 +916,7 @@ public final class MainActivity extends Activity {
     }
 
     private void updateQueue(Room r) {
-        String key = r.queue().toString() + r.index() + r.playing();
+        String key = r.queue().toString() + r.index() + r.playing() + likedChanges;
         if (drag.active() || key.equals(drawnQueue)) return;
         drawnQueue = key;
         list.removeAllViews();
@@ -914,8 +927,14 @@ public final class MainActivity extends Activity {
             boolean now = i == r.index();
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(10), dp(10), dp(14), dp(10));
+            row.setPadding(dp(2), dp(10), dp(14), dp(10));
             row.setBackground(Ui.ripple(Ui.round(this, now ? 0x5535C98A : Ui.CARD, 18)));
+
+            String track = t.optString("id");
+            IconButton like = new IconButton(this, IconButton.STAR, false, "Мне нравится", () -> toggleLike(track));
+            like.flat();
+            like.tint(liked != null && liked.contains(track) ? 0xFFFFD54A : 0x88FFFFFF);
+            row.addView(like, new LinearLayout.LayoutParams(dp(40), dp(48)));
 
             ImageView art = new ImageView(this);
             art.setBackground(Ui.gradient(this, 12));
@@ -1132,17 +1151,10 @@ public final class MainActivity extends Activity {
             sheet.show();
         } else if (type.equals("accept") && Friends.indexOf(stored("asked"), pub) >= 0) {
             toast(name + " теперь у вас в друзьях"); // в список уже добавил InboxService
-        } else if (type.equals("join") && friend && age < 5 * 60 * 1000L) {
-            Room r = room();
-            if (r == null) {
-                toast(name + " просится в комнату, но вы уже не в ней");
-                return;
-            }
-            Sheet sheet = new Sheet(this, name, false);
-            sheet.message("Просится к вам в комнату");
-            sheet.button("Пустить", true, () -> send(m, "invite", r.code, () -> toast("Приглашение отправлено")));
-            sheet.button("Не сейчас", false, () -> { });
-            sheet.show();
+        } else if (type.equals("join") || type.equals("declined")) {
+            JoinRequests.show(this, m);
+        } else if (type.equals("invite") && friend && age < 10 * 60 * 1000L && JoinRequests.waiting(this, pub)) {
+            JoinRequests.enter(this, m);
         } else if (type.equals("invite") && friend && age < 3 * 60 * 60 * 1000L) {
             Sheet sheet = new Sheet(this, name, false);
             sheet.message("Приглашает слушать вместе");
@@ -1283,7 +1295,8 @@ public final class MainActivity extends Activity {
     }
 
     private void askJoin(JSONObject friend) {
-        send(friend, "join", "", () -> toast("Запрос отправлен. Ждите приглашения"));
+        JoinRequests.asked(this, friend.optString("pub"));
+        send(friend, "join", "", () -> toast("Запрос отправлен. Ждём ответа"));
     }
 
     private void write(JSONObject friend) {

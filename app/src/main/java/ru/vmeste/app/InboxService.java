@@ -17,6 +17,7 @@ public final class InboxService extends Service {
     static InboxService self;
     static Runnable listener; // есть, пока главный экран виден
     static int visible;       // сколько экранов приложения сейчас открыто
+    static java.util.function.Consumer<JSONObject> chatListener; // открыт чат: запрос покажет он
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private Social me;
@@ -272,6 +273,18 @@ public final class InboxService extends Service {
 
     private void store(JSONObject msg) {
         SharedPreferences prefs = getSharedPreferences("app", MODE_PRIVATE);
+        String kind = msg.optString("type"), from = msg.optString("pub");
+        // приняли мой запрос, а приложение открыто: входим сразу
+        if (kind.equals("invite") && visible > 0 && JoinRequests.waiting(this, from)
+                && Friends.indexOf(Friends.list(prefs, "friends"), from) >= 0) {
+            JoinRequests.enter(this, msg);
+            return;
+        }
+        if ((kind.equals("join") || kind.equals("declined")) && listener == null && chatListener != null) {
+            chatListener.accept(msg);
+            return;
+        }
+        if (kind.equals("declined") && !JoinRequests.waiting(this, from)) return;
         try {
             JSONArray pending = new JSONArray(prefs.getString("pending", "[]"));
             if (pending.length() >= 20) pending.remove(0);
@@ -283,7 +296,9 @@ public final class InboxService extends Service {
             return;
         }
         String type = msg.optString("type"), name = msg.optString("name");
-        String text = type.equals("invite") ? name + " приглашает слушать вместе"
+        String text = type.equals("invite") ? JoinRequests.waiting(this, from)
+                        ? name + " принял(а) запрос: нажмите, чтобы войти" : name + " приглашает слушать вместе"
+                : type.equals("declined") ? name + " отклонил(а) ваш запрос"
                 : type.equals("join") ? name + " просится к вам в комнату"
                 : type.equals("friend") ? name + " хочет добавить вас в друзья"
                 : name + " принял(а) вашу заявку";

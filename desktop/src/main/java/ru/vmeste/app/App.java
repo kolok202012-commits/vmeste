@@ -629,11 +629,20 @@ public final class App extends Application {
             return;
         }
         Room r = session.room;
+        loadLiked();
         for (int i = 0; i < r.queue().length(); i++) {
             JSONObject t = r.queue().optJSONObject(i);
             String qid = t.optString("qid");
             Button remove = button("✕", "round", () -> r.remove(qid));
             HBox row = trackRow(i + 1, t, remove);
+            String track = t.optString("id");
+            Button like = button("", "round", () -> toggleLike(track));
+            javafx.scene.shape.SVGPath starIcon = Look.icon(Look.STAR, 18);
+            starIcon.setFill(javafx.scene.paint.Color.web(liked != null && liked.contains(track) ? "#ffd54a" : "#ffffff88"));
+            like.setGraphic(starIcon);
+            like.setTooltip(new Tooltip("Мне нравится"));
+            like.setOnMouseClicked(javafx.event.Event::consume); // нажатие на звезду не включает песню
+            row.getChildren().add(0, like);
             if (i == r.index()) row.getStyleClass().add("on");
             row.setUserData(qid);
             row.setOnMouseClicked(e -> {
@@ -966,6 +975,7 @@ public final class App extends Application {
         drawFriends();
         progress();
         StringBuilder key = new StringBuilder(page + chat);
+        key.append(liked == null ? -1 : likedChanges).append('|');
         if (session != null) {
             key.append(session.room.queue()).append(session.room.index()).append(session.room.members());
             for (int i = 0; i < session.room.members().length(); i++) {
@@ -1043,11 +1053,14 @@ public final class App extends Application {
         }
     }
 
+    private final Map<String, Long> joinAsked = new HashMap<>(); // к кому попросился и когда
+
     private void askJoin(JSONObject friend) {
+        joinAsked.put(friend.optString("pub"), System.currentTimeMillis());
         work(() -> {
             store.send(friend, "join", "");
             return null;
-        }, x -> status.setText("Запрос отправлен. Ждите приглашения"), why -> status.setText(why));
+        }, x -> status.setText("Запрос отправлен. Ждём ответа"), why -> status.setText(why));
     }
 
     private void progress() {
@@ -1116,7 +1129,10 @@ public final class App extends Application {
         if (likedAsked || demo) return;
         likedAsked = true;
         String token = store.get("token");
-        work(() -> new Yandex(token).likedIds(), ids -> liked = ids, why -> likedAsked = false);
+        work(() -> new Yandex(token).likedIds(), ids -> {
+            liked = ids;
+            redraw();
+        }, why -> likedAsked = false);
     }
 
     private void toggleLike(String id) {
@@ -1127,6 +1143,8 @@ public final class App extends Application {
         boolean on = !liked.contains(id);
         if (on) liked.add(id);
         else liked.remove(id);
+        likedChanges++;
+        redraw();
         String token = store.get("token");
         work(() -> {
             new Yandex(token).setLiked(id, on);
@@ -1134,6 +1152,8 @@ public final class App extends Application {
         }, x -> status.setText(on ? "Добавлено в «Мне нравится»" : "Убрано из «Мне нравится»"), why -> {
             if (on) liked.remove(id);
             else liked.add(id);
+            likedChanges++;
+            redraw();
             status.setText("Яндекс Музыка не приняла отметку");
         });
     }
@@ -1299,15 +1319,33 @@ public final class App extends Application {
                 && System.currentTimeMillis() - m.optLong("t") < 5 * 60 * 1000L) {
             if (session == null) {
                 status.setText(name + " просится в комнату, но вы уже не в ней");
-            } else if (confirm(name, name + " просится к вам в комнату. Пустить?") && session != null) {
-                String code = session.room.code;
+            } else {
+                ButtonType yes = new ButtonType("Принять", ButtonBar.ButtonData.OK_DONE);
+                ButtonType no = new ButtonType("Отклонить", ButtonBar.ButtonData.CANCEL_CLOSE);
+                Alert a = new Alert(Alert.AlertType.CONFIRMATION, name + " просится к вам в комнату", yes, no);
+                a.initOwner(stage);
+                a.setTitle(name);
+                a.setHeaderText(null);
+                boolean take = a.showAndWait().orElse(no) == yes && session != null;
+                String code = take ? session.room.code : "";
                 work(() -> {
-                    store.send(m, "invite", code);
+                    store.send(m, take ? "invite" : "declined", code);
                     return null;
-                }, x -> status.setText("Приглашение отправлено"), why -> status.setText(why));
+                }, x -> status.setText(take ? "Приняли: " + name : "Отклонили: " + name), why -> status.setText(why));
             }
         } else if (type.equals("accept")) {
             status.setText(name + " теперь у вас в друзьях");
+        } else if (type.equals("declined") && waitingFor(pub)) {
+            joinAsked.remove(pub);
+            status.setText(name + " отклонил(а) ваш запрос");
+            Alert a = new Alert(Alert.AlertType.INFORMATION, name + " отклонил(а) ваш запрос в комнату", ButtonType.OK);
+            a.initOwner(stage);
+            a.setTitle(name);
+            a.setHeaderText(null);
+            a.show();
+        } else if (type.equals("invite") && Store.indexOf(store.list("friends"), pub) >= 0 && waitingFor(pub)) {
+            joinAsked.remove(pub);
+            join(m.optString("code"), false);
         } else if (type.equals("invite") && Store.indexOf(store.list("friends"), pub) >= 0
                 && System.currentTimeMillis() - m.optLong("t") < 3 * 60 * 60 * 1000L
                 && confirm(name, name + " приглашает слушать вместе. Войти?")) {
@@ -1316,6 +1354,10 @@ public final class App extends Application {
             status.setText("Новое сообщение от " + name);
             java.awt.Toolkit.getDefaultToolkit().beep();
         }
+    }
+
+    private boolean waitingFor(String pub) {
+        return System.currentTimeMillis() - joinAsked.getOrDefault(pub, 0L) < 10 * 60 * 1000L;
     }
 
     private void logout() {
@@ -1534,6 +1576,7 @@ public final class App extends Application {
     private String tintOf = "";
     private Set<String> liked;
     private boolean likedAsked;
+    private int likedChanges;
     private String shownConv = "";
     private int shownCount;
     private double shownScroll = 1;
